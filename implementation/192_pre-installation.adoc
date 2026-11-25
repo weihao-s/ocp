@@ -31,27 +31,26 @@ include::192_030_ntp.adoc[leveloffset=+2]
 
 ifeval::["{load_balancer}" == "haproxy"]
 include::192_040_haproxy.adoc[leveloffset=+2]
-
-include::192_041_haproxy-keepalived.adoc[leveloffset=+2]
 endif::[]
 
 ifeval::["{load_balancer}" == "nginx"]
 include::192_050_nginx.adoc[leveloffset=+2]
-
-include::192_051_keepalived.adoc[leveloffset=+2]
 endif::[]
 
-include::192_060_podman-storage.adoc[leveloffset=+1]
+// Keepalived covers the load balancer VIP and, with registry_ha, the mirror registry VIP.
+include::192_060_keepalived.adoc[leveloffset=+2]
+
+include::192_070_podman-storage.adoc[leveloffset=+1]
 
 ifdef::registry_ha[]
-include::192_071_mirror-registry-ha.adoc[leveloffset=+1]
+include::192_081_mirror-registry-ha.adoc[leveloffset=+1]
 endif::[]
 ifndef::registry_ha[]
-include::192_070_mirror-registry.adoc[leveloffset=+1]
+include::192_080_mirror-registry.adoc[leveloffset=+1]
 endif::[]
 
-include::192_080_mirroring-images.adoc[leveloffset=+1]
+include::192_090_mirroring-images.adoc[leveloffset=+1]
 
-include::192_090_bastion.adoc[leveloffset=+1]
+include::192_100_bastion.adoc[leveloffset=+1]
 
-include::192_100_ssh-connectivity.adoc[leveloffset=+1]
+include::192_110_ssh-connectivity.adoc[leveloffset=+1]

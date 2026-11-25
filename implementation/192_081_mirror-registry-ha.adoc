@@ -158,6 +158,8 @@ Existing credentials are valid. Already logged in to {ocp_mirror_registry_server
 === Setup the Second Mirror Registry Node
 Each mirror registry instance stores its own images and does not replicate to the other. Both nodes must be installed and populated with the same images, so that the backup node behind the VIP can serve the cluster.
 
+NOTE: The mirror registry VIP (`{ocp_mirror_registry_server}`) that floats between the two nodes is configured in the Keepalived section.
+
 . On the second mirror registry server (`{ocp_mirror_registry_node2}`), repeat the steps in *Setup the Mirror Registry*, using the same `--quayHostname`, certificate, key and credentials.
 
 . Verify that both mirror registry nodes are healthy.

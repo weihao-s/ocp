@@ -3,7 +3,7 @@ Keepalived manages a **Virtual IP (VIP)** that floats between multiple nodes, en
 
 Setting up Keepalived is required for high-availability (HA) configurations of the mirror registry and load balancer.
 
-. On your mirror registry and NGINX load balancer nodes, install the `keepalived` service.
+. On each node that holds a VIP (the load balancer nodes, and the mirror registry nodes for an HA mirror registry), install the `keepalived` service.
 +
 [source,bash]
 ----
@@ -17,8 +17,9 @@ $ sudo dnf install keepalived
 $ sudo cp /etc/keepalived/keepalived.conf /etc/keepalived/keepalived.conf-BAK
 ----
 
-. Configure the `/etc/keepalived/keepalived.conf` file for both active and backup nodes across the Mirror Registry and NGINX instances.
+. Configure the `/etc/keepalived/keepalived.conf` file for both active and backup nodes. Use the sections that match your setup: the mirror registry VIP for an HA mirror registry, and the VIP for your load balancer (NGINX or HAProxy).
 +
+ifdef::registry_ha[]
 *Mirror Registry*
 +
 [source,bash]
@@ -95,6 +96,8 @@ vrrp_instance VI_1 {
 }
 ----
 +
+endif::[]
+ifeval::["{load_balancer}" == "nginx"]
 *NGINX*
 +
 [source,bash]
@@ -171,7 +174,86 @@ vrrp_instance VI_1 {
 }
 ----
 +
-NOTE: Replace the interface name (`enp1s0`), the `unicast_src_ip` and `unicast_peer` addresses, the virtual IPs and `auth_pass` with your own values. Each VIP must use its own `virtual_router_id` (51 for the mirror registry, 52 for NGINX).
+endif::[]
+ifeval::["{load_balancer}" == "haproxy"]
+*HAProxy*
++
+[source,bash]
+----
+$ sudo vi /etc/keepalived/keepalived.conf
+
+# HAProxy Active
+vrrp_script chk_haproxy {
+    script "pidof haproxy"
+    interval 2
+}
+
+vrrp_instance VI_1 {
+    state MASTER
+    interface <NETWORK-INTERFACE-NAME>
+    virtual_router_id 52
+    priority 200
+    advert_int 1
+
+    unicast_src_ip <MASTER-LB-IP>
+    unicast_peer {
+        <BACKUP-LB-IP>
+    }
+
+    authentication {
+        auth_type PASS
+        auth_pass password
+    }
+
+    virtual_ipaddress {
+        <LB-VIP>
+    }
+
+    track_script {
+        chk_haproxy
+    }
+}
+----
++
+[source,bash]
+----
+$ sudo vi /etc/keepalived/keepalived.conf
+
+# HAProxy Backup
+vrrp_script chk_haproxy {
+    script "pidof haproxy"
+    interval 2
+}
+
+vrrp_instance VI_1 {
+    state BACKUP
+    interface <NETWORK-INTERFACE-NAME>
+    virtual_router_id 52
+    priority 100
+    advert_int 1
+
+    unicast_src_ip <BACKUP-LB-IP>
+    unicast_peer {
+        <MASTER-LB-IP>
+    }
+
+    authentication {
+        auth_type PASS
+        auth_pass password
+    }
+
+    virtual_ipaddress {
+        <LB-VIP>
+    }
+
+    track_script {
+        chk_haproxy
+    }
+}
+----
++
+endif::[]
+NOTE: Replace the interface name, the `unicast_src_ip` and `unicast_peer` addresses, the virtual IPs and `auth_pass` with your own values. Each VIP must use its own `virtual_router_id`: 51 for the mirror registry, 52 for the load balancer (NGINX or HAProxy).
 
 . Allow VRRP traffic through the firewall on each node.
 +

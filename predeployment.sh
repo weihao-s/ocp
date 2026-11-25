@@ -1140,7 +1140,7 @@ vrrp_script chk_haproxy {
 vrrp_instance VI_1 {
     state MASTER
     interface <NETWORK-INTERFACE-NAME>
-    virtual_router_id 51
+    virtual_router_id 52
     priority 200
     advert_int 1
 
@@ -1173,7 +1173,7 @@ vrrp_script chk_haproxy {
 vrrp_instance VI_1 {
     state BACKUP
     interface <NETWORK-INTERFACE-NAME>
-    virtual_router_id 51
+    virtual_router_id 52
     priority 100
     advert_int 1
 
