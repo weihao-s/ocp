@@ -36,22 +36,22 @@ include::192_041_haproxy-keepalived.adoc[leveloffset=+2]
 endif::[]
 
 ifeval::["{load_balancer}" == "nginx"]
-include::192_045_nginx.adoc[leveloffset=+2]
+include::192_050_nginx.adoc[leveloffset=+2]
 
-include::192_046_keepalived.adoc[leveloffset=+2]
+include::192_051_keepalived.adoc[leveloffset=+2]
 endif::[]
 
-include::192_050_podman-storage.adoc[leveloffset=+1]
+include::192_060_podman-storage.adoc[leveloffset=+1]
 
 ifdef::registry_ha[]
-include::192_061_mirror-registry-ha.adoc[leveloffset=+1]
+include::192_071_mirror-registry-ha.adoc[leveloffset=+1]
 endif::[]
 ifndef::registry_ha[]
-include::192_060_mirror-registry.adoc[leveloffset=+1]
+include::192_070_mirror-registry.adoc[leveloffset=+1]
 endif::[]
 
-include::192_070_mirroring-images.adoc[leveloffset=+1]
+include::192_080_mirroring-images.adoc[leveloffset=+1]
 
-include::192_080_bastion.adoc[leveloffset=+1]
+include::192_090_bastion.adoc[leveloffset=+1]
 
-include::192_090_ssh-connectivity.adoc[leveloffset=+1]
+include::192_100_ssh-connectivity.adoc[leveloffset=+1]

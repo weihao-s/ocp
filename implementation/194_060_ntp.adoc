@@ -1,4 +1,6 @@
 == Chrony Time Service (NTP)
+NOTE: NTP is configured at installation time: `additionalNTPSources` in `agent-config.yaml` for the Agent-Based Installer, and the chrony manifests for User-Provisioned Infrastructure. Use this section only to change the NTP server on a running cluster.
+
 You can set the time server and related settings used by the chrony time service (`chronyd`) by modifying the contents of the `chrony.conf` file and passing those contents to your nodes as a machine config.
 
 . Create a Butane configuration that includes the contents of the `chrony.conf` file for both the master and worker MCPs.

@@ -3,7 +3,7 @@ By default, OpenShift clusters are configured to use public Network Time Protoco
 
 Therefore, a local NTP server must be available within the network to provide a time source for the cluster.
 
-NOTE: Apply the steps below on the bastion, mirror registry and load balancer servers. Replace `<NTP-IPAddr>` with your NTP server. The cluster nodes get the same NTP source from `additionalNTPSources` in `agent-config.yaml` (Agent-Based Installer), or from a chrony MachineConfig after installation (User-Provisioned Infrastructure).
+NOTE: Apply the steps below on the bastion, mirror registry and load balancer servers. Replace `<NTP-IPAddr>` with your NTP server. The cluster nodes get the same NTP source from `additionalNTPSources` in `agent-config.yaml` (Agent-Based Installer), or from the chrony manifests added during installation (User-Provisioned Infrastructure).
 
 . To configure this, update the `/etc/chrony.conf` file to point to your local NTP source.
 +

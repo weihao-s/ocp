@@ -103,6 +103,44 @@ spec:
 status: {}
 ----
 
+. Configure the chrony time service for all nodes at installation time, so that the nodes use the local NTP server from the first boot and no separate machine config is needed after installation. Create a Butane config for the control plane and worker nodes, then convert both into machine configs in the `openshift` manifests directory. The `butane` binary is installed on the bastion server in the Bastion Server section.
++
+[source,bash,subs="attributes+"]
+----
+$ vi 99-master-chrony.bu
+
+variant: openshift
+version: {ocp_version}.0
+metadata:
+  name: 99-master-chrony
+  labels:
+    machineconfiguration.openshift.io/role: master
+storage:
+  files:
+  - path: /etc/chrony.conf
+    mode: 0644
+    overwrite: true
+    contents:
+      inline: |
+        server {ocp_ntp_server} iburst
+        driftfile /var/lib/chrony/drift
+        makestep 1.0 3
+        rtcsync
+        logdir /var/log/chrony
+----
++
+[source,bash,subs="attributes+"]
+----
+$ sed -e 's/99-master-chrony/99-worker-chrony/' -e 's/role: master/role: worker/' 99-master-chrony.bu > 99-worker-chrony.bu
+
+$ butane 99-master-chrony.bu -o openshift/99-master-chrony.yaml
+$ butane 99-worker-chrony.bu -o openshift/99-worker-chrony.yaml
+
+$ ls openshift/ | grep chrony
+99-master-chrony.yaml
+99-worker-chrony.yaml
+----
+
 . Generate the OpenShift ignition files.
 +
 [source,bash]

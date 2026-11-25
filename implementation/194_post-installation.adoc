@@ -19,9 +19,8 @@ include::194_040_labels-taints.adoc[leveloffset=+1]
 
 include::194_050_mcp.adoc[leveloffset=+1]
 
-ifeval::["{install_method}" == "upi"]
-include::194_060_ntp.adoc[leveloffset=+1]
-endif::[]
+// NTP is configured at installation time (ABI: additionalNTPSources, UPI: chrony manifests).
+// 194_060_ntp.adoc is kept for changing NTP on a running cluster.
 
 include::194_070_user-ca-bundle.adoc[leveloffset=+1]
 
@@ -43,12 +42,12 @@ ifeval::["{storage}" == "lvms"]
 include::194_092_lvms.adoc[leveloffset=+1]
 endif::[]
 
-include::194_095_internal-image-registry.adoc[leveloffset=+1]
+include::194_100_internal-image-registry.adoc[leveloffset=+1]
 
-include::194_100_monitoring.adoc[leveloffset=+1]
+include::194_110_monitoring.adoc[leveloffset=+1]
 
 ifdef::enable_logging[]
-include::194_110_logging.adoc[leveloffset=+1]
+include::194_111_logging.adoc[leveloffset=+1]
 endif::[]
 
 ifdef::enable_metallb[]
@@ -60,27 +59,27 @@ include::194_130_ocpvirt.adoc[leveloffset=+1]
 endif::[]
 
 ifdef::enable_acm[]
-include::194_150_acm.adoc[leveloffset=+1]
+include::194_140_acm.adoc[leveloffset=+1]
 endif::[]
 
 ifdef::enable_acs[]
-include::194_160_acs.adoc[leveloffset=+1]
+include::194_150_acs.adoc[leveloffset=+1]
 endif::[]
 
 ifdef::enable_gitops[]
-include::194_170_gitops.adoc[leveloffset=+1]
+include::194_160_gitops.adoc[leveloffset=+1]
 endif::[]
 
 ifdef::enable_oadp[]
-include::194_180_oadp.adoc[leveloffset=+1]
+include::194_170_oadp.adoc[leveloffset=+1]
 endif::[]
 
 ifdef::enable_quay[]
-include::194_190_quay.adoc[leveloffset=+1]
+include::194_180_quay.adoc[leveloffset=+1]
 endif::[]
 
 // Compliance hardening (deny-by-default project template, allowedRegistries) is done last,
 // so it does not block the operators installed above.
 ifdef::enable_compliance[]
-include::194_199_compliance.adoc[leveloffset=+1]
+include::194_190_compliance.adoc[leveloffset=+1]
 endif::[]
