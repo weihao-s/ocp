@@ -151,12 +151,15 @@ hypershift-addon         True
 work-manager             True
 ----
 
-. If `hypershift-addon` is missing or not `True`, enable hosted control planes on the `MultiClusterEngine` and recreate the add-on.
+. If `hypershift-addon` is missing or not `True`, enable hosted control planes on the `MultiClusterEngine` and recreate the add-on. Hosted control planes are enabled by default, so first check the `hypershift` component.
 +
 [source,bash]
 ----
-$ oc patch mce multiclusterengine --type=merge -p \
-  '{"spec":{"overrides":{"components":[{"name":"hypershift","enabled": true}]}}}'
+$ oc get mce multiclusterengine -o jsonpath='{.spec.overrides.components[?(@.name=="hypershift")].enabled}{"\n"}'
+
+# Only if it returns false: enable hypershift without resetting the other components.
+# (A plain merge patch of the components list replaces the whole list.)
+$ oc patch mce multiclusterengine --type=merge -p "{\"spec\":{\"overrides\":{\"components\":$(oc get mce multiclusterengine -o json | jq -c '.spec.overrides.components | map(if .name == "hypershift" then .enabled = true else . end)')}}}"
 ----
 +
 [source,yaml]

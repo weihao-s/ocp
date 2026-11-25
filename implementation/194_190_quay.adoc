@@ -57,7 +57,7 @@ FEATURE_BUILD_SUPPORT: true
 FEATURE_PROXY_CACHE: true
 ----
 +
-Self-provisioned ODF S3:
+Self-provisioned ODF S3 (NooBaa over TLS; also add the service CA to the config bundle, see below):
 +
 [source,yaml]
 ----
@@ -69,16 +69,18 @@ FEATURE_QUOTA_MANAGEMENT: true
 FEATURE_BUILD_SUPPORT: true
 FEATURE_PROXY_CACHE: true
 DISTRIBUTED_STORAGE_CONFIG:
-  s3Storage:
-    - S3Storage
-    - host: s3.openshift-storage.svc
-      s3_access_key: <ACCESS_KEY>
-      s3_secret_key: <SECRET_KEY>
-      s3_bucket: <BUCKET_NAME>
+  default:
+    - RHOCSStorage
+    - access_key: <ACCESS_KEY>
+      bucket_name: <BUCKET_NAME>
+      hostname: s3.openshift-storage.svc.cluster.local
+      is_secure: true
+      port: "443"
+      secret_key: <SECRET_KEY>
       storage_path: /datastorage/registry
 DISTRIBUTED_STORAGE_DEFAULT_LOCATIONS: []
 DISTRIBUTED_STORAGE_PREFERENCE:
-    - s3Storage
+  - default
 ----
 +
 AWS:
@@ -134,6 +136,13 @@ DISTRIBUTED_STORAGE_PREFERENCE:
 [source,bash]
 ----
 $ oc create secret generic -n quay-enterprise --from-file config.yaml=./quay-config.yaml quay-config-bundle-secret
+
+# Self-provisioned ODF S3 only: also trust the service CA that signs s3.openshift-storage.svc
+$ oc get cm openshift-service-ca.crt -n openshift-storage -o jsonpath='{.data.service-ca\.crt}' > service-ca.crt
+$ oc create secret generic -n quay-enterprise quay-config-bundle-secret \
+  --from-file config.yaml=./quay-config.yaml \
+  --from-file extra_ca_cert_service-ca.crt=./service-ca.crt \
+  --dry-run=client -o yaml | oc apply -f -
 secret/quay-config-bundle-secret created
 ----
 

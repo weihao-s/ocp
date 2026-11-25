@@ -81,18 +81,14 @@ spec:
       defaultVolumesToFSBackup: false
       featureFlags:
       - EnableCSI
-  snapshotLocations:
-    - velero:
-        config:
-          profile: default
-          region: us-east-1
-        provider: aws
 ----
 +
 [source,bash]
 ----
 $ oc apply -f oadp-dpa.yaml
 ----
++
+NOTE: No `snapshotLocations` are needed. CSI snapshots use the labelled `VolumeSnapshotClass`, and the Data Mover (`defaultSnapshotMoveData: true`) moves the snapshot data to the backup location.
 
 . Once the `DataProtectionApplication` CR is created, ensure that your `BackupStorageLocation` phase status is `Available`.
 +
@@ -162,8 +158,6 @@ spec:
   snapshotMoveData: true
   storageLocation: oadp-dpa-1
   ttl: 720h0m0s
-  volumeSnapshotLocations:
-  - oadp-dpa-1
 ----
 +
 [source,bash]
@@ -222,8 +216,6 @@ metadata:
   namespace: openshift-adp
 spec:
   template:
-    volumeSnapshotLocations:
-    - oadp-dpa-1
     includedNamespaces:
     - <namespace-to-backup>
     defaultVolumesToFsBackup: false

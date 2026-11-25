@@ -60,9 +60,6 @@ spec:
         enabled: false
       route:
         enabled: true
-    persistence:
-      persistentVolumeClaim:
-        claimName: stackrox-db
     telemetry:
       enabled: true
   egress:

@@ -440,6 +440,10 @@ metadata:
   namespace: openshift-logging
 spec:
   collector:
+    tolerations:
+    - key: node-role.kubernetes.io/infra
+      operator: Exists
+      effect: NoSchedule
     resources:
       limits:
         cpu: "1"

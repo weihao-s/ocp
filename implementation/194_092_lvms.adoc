@@ -75,6 +75,8 @@ $ oc get pods -n openshift-lvm-storage
 +
 The `LVMCluster` is ready when its status is `Ready` and a `vg-manager` pod runs on each selected node.
 +
+NOTE: `default: true` marks `lvms-csi` as the cluster default StorageClass only if no other StorageClass is already the default. Check with `oc get sc`. To make `lvms-csi` the default, remove the annotation from the other StorageClass and run `oc patch storageclass lvms-csi -p '{"metadata":{"annotations":{"storageclass.kubernetes.io/is-default-class":"true"}}}'`.
++
 [source,bash]
 ----
 $ oc get lvmcluster lvmcluster -n openshift-lvm-storage -o jsonpath='{.status.state}{"\n"}'

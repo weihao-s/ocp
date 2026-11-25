@@ -97,14 +97,14 @@ $ oc create secret generic multiclusterhub-operator-pull-secret \
 +
 If you modify the global pull secret later, update this copy as well.
 
-. Read the bucket name, the NooBaa S3 route, and the bucket credentials. Do not print the keys.
+. Read the bucket name and the bucket credentials, and set the NooBaa S3 endpoint. The endpoint is the internal `s3.openshift-storage.svc` service, whose certificate is signed by the service CA used below. (The external `s3` route presents the ingress certificate instead.) Do not print the keys.
 +
 [source,bash]
 ----
 $ NS=open-cluster-management
 $ OBC=observability-acm-s3
 $ BUCKET_NAME=$(oc get objectbucket obc-${NS}-${OBC} -o jsonpath='{.spec.bucketName}')
-$ BUCKET_HOST=$(oc get route s3 -n openshift-storage -o jsonpath='{.spec.host}')
+$ BUCKET_HOST=s3.openshift-storage.svc:443
 $ AWS_ACCESS_KEY_ID=$(oc get secret $OBC -n $NS -o jsonpath='{.data.AWS_ACCESS_KEY_ID}' | base64 -d)
 $ AWS_SECRET_ACCESS_KEY=$(oc get secret $OBC -n $NS -o jsonpath='{.data.AWS_SECRET_ACCESS_KEY}' | base64 -d)
 ----
