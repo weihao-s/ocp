@@ -1,0 +1,146 @@
+== Keepalived (High Availability for HAProxy)
+Keepalived manages a **Virtual IP (VIP)** that floats between multiple HAProxy nodes, ensuring that cluster endpoints remain accessible even if a single load balancer instance fails.
+
+If the primary load balancer becomes unavailable, Keepalived automatically shifts the VIP to a standby node, maintaining continuous traffic flow to the cluster API and ingress services.
+
+. On your HAProxy nodes, install the `keepalived` service.
++
+[source,bash]
+----
+$ sudo dnf install keepalived
+----
+
+. Backup the original `keepalived` configuration file.
++
+[source,bash]
+----
+$ sudo cp /etc/keepalived/keepalived.conf /etc/keepalived/keepalived.conf-BAK
+----
+
+. Configure the `/etc/keepalived/keepalived.conf` file to match your cluster requirements, ensuring both active and passive nodes are configured to handle the Virtual IP (VIP). Refer to the example below.
++
+*Active HAProxy Configuration*
++
+[source,bash]
+----
+$ vi /etc/keepalived/keepalived.conf
+
+vrrp_script chk_haproxy {
+    script "pidof haproxy"
+    interval 2
+}
+
+vrrp_instance VI_1 {
+    state MASTER
+    interface <NETWORK-INTERFACE-NAME>
+    virtual_router_id 51
+    priority 200
+    advert_int 1
+
+    unicast_src_ip <MASTER-LB-IP>
+    unicast_peer {
+        <BACKUP-LB-IP>
+    }
+
+    authentication {
+        auth_type PASS
+        auth_pass password
+    }
+
+    virtual_ipaddress {
+        <LB-VIP>
+    }
+
+    track_script {
+        chk_haproxy
+    }
+}
+----
++
+*Passive HAProxy Configuration*
++
+[source,bash]
+----
+$ vi /etc/keepalived/keepalived.conf
+
+vrrp_script chk_haproxy {
+    script "pidof haproxy"
+    interval 2
+}
+
+vrrp_instance VI_1 {
+    state BACKUP
+    interface <NETWORK-INTERFACE-NAME>
+    virtual_router_id 51
+    priority 100
+    advert_int 1
+
+    unicast_src_ip <BACKUP-LB-IP>
+    unicast_peer {
+        <MASTER-LB-IP>
+    }
+
+    authentication {
+        auth_type PASS
+        auth_pass password
+    }
+
+    virtual_ipaddress {
+        <LB-VIP>
+    }
+
+    track_script {
+        chk_haproxy
+    }
+}
+----
++
+NOTE: Replace the interface name, IP addresses, the virtual IP and `auth_pass` with your own values. Use a `virtual_router_id` that is not used by any other VRRP instance on the same network.
+
+. Allow VRRP traffic through the firewall on each node.
++
+[source,bash]
+----
+$ sudo firewall-cmd --add-rich-rule='rule protocol value="vrrp" accept' --permanent
+$ sudo firewall-cmd --reload
+----
+
+. Enable and start the `keepalived` service.
++
+[source,bash]
+----
+$ sudo systemctl enable --now keepalived
+----
+
+. Restart and verify that the `keepalived` service is running with the new changes.
++
+[source,bash]
+----
+$ sudo systemctl restart keepalived
+
+$ sudo systemctl status keepalived
+● keepalived.service - LVS and VRRP High Availability Monitor
+     Loaded: loaded (/usr/lib/systemd/system/keepalived.service; enabled; vendor preset: disabled)
+     Active: active (running) since Thu 2026-01-01 00:00:00 UTC; 5min ago
+   Main PID: 1000 (keepalived)
+      Tasks: 3 (limit: 4688)
+     Memory: 2.0M
+     CGroup: /system.slice/keepalived.service
+             ├─1000 /usr/sbin/keepalived -D
+             ├─1001 /usr/sbin/keepalived -D
+             └─1002 /usr/sbin/keepalived -D
+
+Jan 01 00:00:00 <HOSTNAME> Keepalived_vrrp[1002]: (VI_1) Entering BACKUP STATE
+Jan 01 00:00:00 <HOSTNAME> Keepalived_vrrp[1002]: (VI_1) singleton HTTP check succeeded
+Jan 01 00:00:00 <HOSTNAME> Keepalived_vrrp[1002]: (VI_1) VRRP_Script(chk_haproxy) succeeded
+Jan 01 00:00:00 <HOSTNAME> Keepalived_vrrp[1002]: (VI_1) Entering MASTER STATE
+Jan 01 00:00:00 <HOSTNAME> Keepalived_vrrp[1002]: (VI_1) Setting vip (<VIRTUAL-IP>)
+Jan 01 00:00:00 <HOSTNAME> Keepalived_vrrp[1002]: Sending gratuitous ARP on <INTERFACE> for <VIRTUAL-IP>
+----
+
+. Verify that the VIP is assigned to the active node.
++
+[source,bash]
+----
+$ ip -br addr | grep <VIRTUAL-IP>
+----

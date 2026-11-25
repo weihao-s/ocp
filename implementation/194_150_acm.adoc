@@ -1,0 +1,183 @@
+== Red Hat Advanced Cluster Management for Kubernetes (ACM)
+
+=== Installing the ACM Operator
+. In the OpenShift Container Platform web console, navigate to **Ecosystem** → **Software Catalog**.
+. Search for and select **Advanced Cluster Management for Kubernetes**, then click **Install**.
+. Set the **Installation Mode** to **A specific namespace on the cluster**.
+. Ensure the **Installed Namespace** is set to `open-cluster-management`. If the namespace does not exist, it will be created during installation.
+. Ensure the **Update Channel** is set to **{acm_channel}** and the **Approval Strategy** is set to **Automatic**.
+. Click **Install**.
+. Verify the installation by navigating to the **Ecosystem** → **Installed Operators** page.
+. Ensure that **Advanced Cluster Management for Kubernetes** is listed in the `open-cluster-management` namespace with a status of **Succeeded**.
+
+=== MultiClusterHub
+NOTE: The hub nodes must be labelled and tainted `node-role.kubernetes.io/hub` first. See Taints & Tolerations.
+
+. Create the MultiClusterHub, with taints & toleration on hub nodes.
++
+[source,yaml,subs="attributes+"]
+----
+$ vi multiclusterhub.yaml
+
+apiVersion: operator.open-cluster-management.io/v1
+kind: MultiClusterHub
+metadata:
+  name: multiclusterhub
+  namespace: open-cluster-management
+  annotations:
+    installer.open-cluster-management.io/mce-subscription-spec: '{"source": "cs-redhat-operator-index-v{ocp_version_dash_format}"}'
+spec:
+  nodeSelector:
+    node-role.kubernetes.io/hub: ""
+  tolerations:
+    - effect: NoSchedule
+      key: node-role.kubernetes.io/hub
+      operator: Exists
+----
++
+NOTE: The `mce-subscription-spec` annotation is required in a disconnected environment. It points the multicluster engine subscription at the mirrored catalog source created in the Operator Lifecycle Manager section.
++
+[source,bash]
+----
+$ oc apply -f multiclusterhub.yaml
+----
++
+NOTE: After you create the `MultiClusterHub` resource, the ACM operator automatically installs the multicluster engine operator and creates the `MultiClusterEngine` resource.
+
+. Wait until the `MultiClusterHub` status is `Running` before continuing.
++
+[source,bash]
+----
+$ oc get mch -n open-cluster-management
+NAME              STATUS    AGE
+multiclusterhub   Running   10m
+----
+
+=== MultiClusterObservability
+MultiCluster Observability stores metrics from managed clusters in an S3 bucket and queries them with Thanos. This procedure uses an OpenShift Data Foundation NooBaa bucket. The S3 endpoint certificate is the cluster service CA from the `openshift-service-ca.crt` ConfigMap.
+
+. Create the object bucket in `open-cluster-management`.
++
+[source,yaml]
+----
+$ vi noobaa-object-storage.yaml
+
+apiVersion: objectbucket.io/v1alpha1
+kind: ObjectBucketClaim
+metadata:
+  name: observability-acm-s3
+  namespace: open-cluster-management
+spec:
+  generateBucketName: observability-acm-s3-bucket
+  storageClassName: openshift-storage.noobaa.io
+----
++
+[source,bash]
+----
+$ oc create -f noobaa-object-storage.yaml
+----
+
+. Create the observability namespace.
++
+[source,bash]
+----
+$ oc new-project open-cluster-management-observability
+----
+
+. Copy the pull secret into the observability namespace.
++
+[source,bash]
+----
+$ DOCKER_CONFIG_JSON=`oc extract secret/pull-secret -n openshift-config --to=-`
+$ oc create secret generic multiclusterhub-operator-pull-secret \
+    -n open-cluster-management-observability \
+    --from-literal=.dockerconfigjson="$DOCKER_CONFIG_JSON" \
+    --type=kubernetes.io/dockerconfigjson
+----
++
+If you modify the global pull secret later, update this copy as well.
+
+. Read the bucket name, the NooBaa S3 route, and the bucket credentials. Do not print the keys.
++
+[source,bash]
+----
+$ NS=open-cluster-management
+$ OBC=observability-acm-s3
+$ BUCKET_NAME=$(oc get objectbucket obc-${NS}-${OBC} -o jsonpath='{.spec.bucketName}')
+$ BUCKET_HOST=$(oc get route s3 -n openshift-storage -o jsonpath='{.spec.host}')
+$ AWS_ACCESS_KEY_ID=$(oc get secret $OBC -n $NS -o jsonpath='{.data.AWS_ACCESS_KEY_ID}' | base64 -d)
+$ AWS_SECRET_ACCESS_KEY=$(oc get secret $OBC -n $NS -o jsonpath='{.data.AWS_SECRET_ACCESS_KEY}' | base64 -d)
+----
+
+. Create the TLS secret from the `openshift-service-ca.crt` ConfigMap in `openshift-storage`. The key in that ConfigMap is `service-ca.crt`.
++
+[source,bash]
+----
+$ oc extract configmap/openshift-service-ca.crt -n openshift-storage --to=/tmp/odf-ca --confirm
+$ oc create secret generic bucket-tls \
+    --from-file=ca.crt=/tmp/odf-ca/service-ca.crt \
+    -n open-cluster-management-observability
+----
+
+. Create the Thanos object storage secret. The CA file path matches `tlsSecretMountPath` on the `MultiClusterObservability` resource.
++
+[source,bash]
+----
+$ cat <<EOF > thanos-object-storage.yaml
+apiVersion: v1
+kind: Secret
+metadata:
+  name: thanos-object-storage
+  namespace: open-cluster-management-observability
+type: Opaque
+stringData:
+  thanos.yaml: |
+    type: s3
+    config:
+      bucket: ${BUCKET_NAME}
+      endpoint: ${BUCKET_HOST}
+      insecure: false
+      access_key: ${AWS_ACCESS_KEY_ID}
+      secret_key: ${AWS_SECRET_ACCESS_KEY}
+      http_config:
+        tls_config:
+          ca_file: /etc/s3-buckets/certs/ca.crt
+          insecure_skip_verify: false
+EOF
+$ oc apply -f thanos-object-storage.yaml
+----
+
+. Create the `MultiClusterObservability` resource. The toleration lets the pods run on nodes tainted `node-role.kubernetes.io/hub`. The `nodeSelector` places them on hub nodes.
++
+[source,yaml]
+----
+$ vi multiclusterobservability-cr.yaml
+
+apiVersion: observability.open-cluster-management.io/v1beta2
+kind: MultiClusterObservability
+metadata:
+  name: observability
+spec:
+  tolerations:
+  - key: node-role.kubernetes.io/hub
+    operator: Exists
+    effect: NoSchedule
+  nodeSelector:
+    node-role.kubernetes.io/hub: ""
+  observabilityAddonSpec: {}
+  storageConfig:
+    metricObjectStorage:
+      name: thanos-object-storage
+      key: thanos.yaml
+      tlsSecretName: bucket-tls
+      tlsSecretMountPath: /etc/s3-buckets/certs
+    storageClass: <STORAGECLASS>
+    storeStorageSize: 50Gi
+----
++
+[source,bash]
+----
+$ oc apply -f multiclusterobservability-cr.yaml
+$ oc get pods -n open-cluster-management-observability
+$ oc get route grafana -n open-cluster-management-observability
+----

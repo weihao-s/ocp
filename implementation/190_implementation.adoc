@@ -1,0 +1,19 @@
+// Master file for the Implementation chapter.
+// Customer-specific values and feature flags live in 000_vars.adoc.
+ifndef::ocp_name[]
+include::000_vars.adoc[]
+endif::[]
+
+== Implementation
+
+include::191_cluster-overview.adoc[leveloffset=+1]
+
+include::192_pre-installation.adoc[leveloffset=+1]
+
+include::193_installation.adoc[leveloffset=+1]
+
+include::194_post-installation.adoc[leveloffset=+1]
+
+ifdef::enable_hypershift[]
+include::195_hypershift.adoc[leveloffset=+1]
+endif::[]

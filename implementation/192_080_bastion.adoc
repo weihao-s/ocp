@@ -1,0 +1,119 @@
+== Bastion Server
+
+=== About the Bastion Server
+A bastion, also known as a jumphost, is a dedicated server that acts as a single point of entry to access and communicate with an OpenShift cluster running in a disconnected, air-gapped environment.
+
+By using a bastion host within the same private network, the cluster nodes can remain isolated with no direct routing to the internet.
+
+=== Setting up the Bastion Server
+. Create a structured directory to store all the files required for OpenShift installation and post-configuration.
++
+[NOTE]
+====
+This step is not an OpenShift requirement. It is recommended simply for organizational clarity and ease of installation.
+====
++
+* `ocp-{ocp_name}-installation`: Name of the cluster as defined in your `install-config.yaml` and `agent-config.yaml` files. This helps indicate that the files are intended for the `{ocp_name}` cluster.
+* `binaries`: Contains all binaries required for OpenShift installation.
+* `configs`: Contains all configuration YAML files applied to the `{ocp_name}` cluster.
+* `install`: Contains a backup of the `install-config.yaml` file. Note that you must remove this directory if you need to regenerate the ISO files.
+* `backups`: Stores backups of the `install-config.yaml` and `agent-config.yaml` files.
++
+[source,bash,subs="attributes+"]
+----
+$ mkdir -pv ~/ocp-{ocp_name}-installation/{binaries,configs,install,backups}
+
+mkdir: created directory '/home/user/ocp-{ocp_name}-installation'
+mkdir: created directory '/home/user/ocp-{ocp_name}-installation/binaries'
+mkdir: created directory '/home/user/ocp-{ocp_name}-installation/configs'
+mkdir: created directory '/home/user/ocp-{ocp_name}-installation/install'
+mkdir: created directory '/home/user/ocp-{ocp_name}-installation/backups'
+----
+
+. Download the following resources from the https://console.redhat.com/openshift/downloads[Red Hat Hybrid Cloud Console] onto the bastion server.
++
+* OpenShift command-line interface `(oc)`
+* OpenShift for x86_64 Installer `(openshift-install)`
+* Butane config transpiler CLI `(butane)`
+
+. Extract and install the binaries.
++
+[source,bash,subs="attributes+"]
+----
+$ cd ~/ocp-{ocp_name}-installation/binaries
+
+$ tar -xvzf openshift-client-linux-amd64-rhel9.tar.gz
+README.md
+oc
+kubectl
+
+$ sudo cp oc /usr/local/bin
+
+$ oc version
+Client Version: 4.x.x
+Kustomize Version: v5.x.x
+----
++
+[source,bash]
+----
+$ tar -xvzf openshift-install-linux.tar.gz
+README.md
+openshift-install
+
+$ sudo cp openshift-install /usr/local/bin
+
+$ openshift-install version
+openshift-install 4.x.x
+built from commit 7d1b7c2bb80b61eb26df7f7e64a5a5e98acb6401
+release image quay.io/openshift-release-dev/ocp-release@sha256:940b384ee0fe2d29e0aa2317c338c132887b08350732d4959a1fbc5febf9e733
+release architecture amd64
+----
++
+[source,bash]
+----
+$ sudo cp butane-amd64 /usr/local/bin/butane
+$ sudo chmod 755 /usr/local/bin/butane
+
+$ butane --version
+Butane 0.26.0
+----
+
+. Enable bash completion for `oc` and `openshift-install` binaries.
++
+[source,bash]
+----
+$ sudo dnf install bash-completion
+
+$ oc completion bash | sudo tee /etc/bash_completion.d/oc > /dev/null
+$ openshift-install completion bash | sudo tee /etc/bash_completion.d/openshift-install > /dev/null
+
+$ ls -lrt /etc/bash_completion.d/
+-rw-r--r--. 1 root root 15914 Jan  1 00:00 oc
+-rw-r--r--. 1 root root 34638 Jan  1 00:00 openshift-install
+
+$ source /usr/share/bash-completion/bash_completion
+----
+
+. Add the mirror registry CA certificate to the bastion trust store, so that `oc` and `podman` trust the mirror registry. Use `ssl.crt` for an HA mirror registry, or `rootCA.pem` from the mirror registry `quay-rootCA` directory for a single mirror registry.
++
+[source,bash]
+----
+$ sudo cp ssl.crt /etc/pki/ca-trust/source/anchors/mirror-registry-CA.pem
+$ sudo update-ca-trust extract
+----
+
+. Configure `~/.docker/config.json` to include credentials for the mirror registry.
++
+[source,bash,subs="attributes+"]
+----
+$ mkdir ~/.docker
+
+$ vi ~/.docker/config.json
+{
+  "auths": {
+    "{ocp_mirror_registry_server}:{ocp_mirror_registry_port}": {
+      "auth": "YWRtaW46cGFzc3dvcmQ="
+    }
+  }
+}
+----

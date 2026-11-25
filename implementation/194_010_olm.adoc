@@ -1,0 +1,66 @@
+[[section-configure-operatorhub-for-disconnected-environment]]
+== Configuring OperatorHub for Disconnected Environment
+Operator catalogs that source content provided by Red Hat and community projects are configured for OperatorHub by default during an OpenShift Container Platform installation.
+
+In a restricted network environment, you must disable the default catalogs as a cluster administrator. You can then configure OperatorHub to use local catalog sources.
+
+. Disable the sources for the default catalogs by adding `disableAllDefaultSources: true` to the OperatorHub object.
++
+[source,bash]
+----
+$ oc patch OperatorHub cluster --type json \
+  -p '[{"op": "add", "path": "/spec/disableAllDefaultSources", "value": true}]'
+----
+
+. Set all default OpenShift `ClusterCatalog` to `Unavailable.`
++
+[source,bash]
+----
+$ oc get clustercatalog --no-headers | awk '{print $1}'
+openshift-certified-operators
+openshift-community-operators
+openshift-redhat-marketplace
+openshift-redhat-operators
+
+$ oc patch clustercatalog <catalog-name> -p '{"spec":{"availabilityMode": "Unavailable"}}' --type=merge
+
+# Or patch every default catalog in one loop
+$ for c in $(oc get clustercatalog -o name); do oc patch $c -p '{"spec":{"availabilityMode": "Unavailable"}}' --type=merge; done
+----
+
+. The `cluster-resources` directory is generated on the mirror registry server. Copy it to the bastion server.
++
+[source,bash,subs="attributes+"]
+----
+$ scp -r {ocp_mirror_registry_server}:<output-dir>/working-dir/cluster-resources ~/ocp-{ocp_name}-installation/configs/
+----
+
+. Navigate to the `cluster-resources` directory generated in the <<section-begin-the-mirroring-process,Begin the Mirroring Process>> section.
++
+[source,bash,subs="attributes+"]
+----
+$ cd ~/ocp-{ocp_name}-installation/configs/cluster-resources/
+----
+
+. Apply the generated manifests to the cluster.
++
+[source,bash,subs="attributes+"]
+----
+$ oc apply -f idms-oc-mirror.yaml
+$ oc apply -f itms-oc-mirror.yaml
+
+$ oc apply -f cs-redhat-operator-index-v{ocp_version_dash_format}.yaml
+$ oc apply -f cc-redhat-operator-index-v{ocp_version_dash_format}.yaml
+
+$ oc apply -f signature-configmap.yaml
+----
+
+. Verify that the catalog sources are ready and the mirror sets are applied. The `ImageDigestMirrorSet` and `ImageTagMirrorSet` changes roll out to every node, so wait until all machine config pools report `UPDATED` as `True`.
++
+[source,bash]
+----
+$ oc get catalogsource -n openshift-marketplace
+$ oc get clustercatalog
+$ oc get packagemanifests -n openshift-marketplace | head
+$ oc get mcp
+----

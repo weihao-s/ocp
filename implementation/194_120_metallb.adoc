@@ -1,0 +1,132 @@
+[[section-metallb-operator]]
+== MetalLB Operator
+MetalLB provides load-balancer Services on bare-metal clusters that do not have a cloud load-balancer integration. MetalLB advertises an IP address from the machine network for `LoadBalancer` Services in the `app-namespace-1` namespace.
+
+=== Installing the MetalLB Operator
+. In the OpenShift Container Platform web console, navigate to **Ecosystem** → **Software Catalog**.
+. Search for and select **MetalLB Operator**, then click **Install**.
+. Keep the default **Installation Mode**.
+. Ensure the **Installed Namespace** is set to `metallb-system`. If the namespace does not exist, it will be created during installation.
+. Ensure the **Update Channel** is set to **stable** and the **Approval Strategy** is set to **Automatic**.
+. Click **Install**.
+. Verify the installation by navigating to the **Ecosystem** → **Installed Operators** page.
+. Ensure that **MetalLB Operator** is listed in the `metallb-system` namespace with a status of **Succeeded**.
+
+=== Setting up MetalLB
+The advertised address must be unused and must belong to the cluster machine network.
+
+. Navigate into the `configs` directory.
++
+[source,bash,subs="attributes+"]
+----
+[admin@bastion]$ cd ~/ocp-{ocp_name}-installation/configs
+----
+
+. Ensure the application namespace exists.
++
+[source,bash]
+----
+[admin@bastion]$ oc create namespace app-namespace-1
+namespace/app-namespace-1 created
+----
+
+. Create the MetalLB instance so that speakers run on worker-capable nodes.
++
+[source,yaml]
+----
+[admin@bastion]$ vi metallb-instance.yaml
+
+apiVersion: metallb.io/v1beta1
+kind: MetalLB
+metadata:
+  name: metallb
+  namespace: metallb-system
+spec:
+  nodeSelector:
+    node-role.kubernetes.io/worker: ""
+----
++
+[source,bash]
+----
+[admin@bastion]$ oc apply -f metallb-instance.yaml
+metallb.metallb.io/metallb created
+----
+
+. Create the IP address pool and restrict allocation to `app-namespace-1`.
++
+[source,yaml]
+----
+[admin@bastion]$ vi app-metallb.yaml
+
+apiVersion: metallb.io/v1beta1
+kind: IPAddressPool
+metadata:
+  name: app-loadbalancer
+  namespace: metallb-system
+spec:
+  addresses:
+    - <APP_LB_IP>/32
+  autoAssign: true
+  avoidBuggyIPs: true
+  serviceAllocation:
+    priority: 10
+    namespaces:
+      - app-namespace-1
+----
++
+[source,bash]
+----
+[admin@bastion]$ oc apply -f app-metallb.yaml
+ipaddresspool.metallb.io/app-loadbalancer created
+----
++
+NOTE: Replace `<APP_LB_IP>` with an unused IP address in the machine network (`{ocp_machine_network}`). It must not overlap with any other MetalLB address pool, such as the HyperShift API pool.
+
+. Create the Layer 2 advertisement for the address pool.
++
+[source,yaml]
+----
+[admin@bastion]$ vi l2-advertisement.yaml
+
+apiVersion: metallb.io/v1beta1
+kind: L2Advertisement
+metadata:
+  name: l2advertisement
+  namespace: metallb-system
+spec:
+  ipAddressPools:
+    - app-loadbalancer
+----
++
+[source,bash]
+----
+[admin@bastion]$ oc apply -f l2-advertisement.yaml
+l2advertisement.metallb.io/l2advertisement created
+----
+
+. Verify the MetalLB configuration.
++
+[source,bash]
+----
+[admin@bastion]$ oc get metallb,ipaddresspool,l2advertisement -n metallb-system
+
+NAME                         AGE
+metallb.metallb.io/metallb   1m
+
+NAME                                        AUTO ASSIGN   AVOID BUGGY IPS   ADDRESSES
+ipaddresspool.metallb.io/app-loadbalancer   true          true              ["<APP_LB_IP>/32"]
+
+NAME                                        IPADDRESSPOOLS       IPADDRESSPOOL SELECTORS   INTERFACES
+l2advertisement.metallb.io/l2advertisement   ["app-loadbalancer"]
+----
+
+. Confirm that the MetalLB controller and speaker pods are running.
++
+[source,bash]
+----
+[admin@bastion]$ oc get pods -n metallb-system
+
+NAME                          READY   STATUS    RESTARTS   AGE
+controller-xxxxx              1/1     Running   0          1m
+speaker-xxxxx                 1/1     Running   0          1m
+----

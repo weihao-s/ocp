@@ -1,0 +1,653 @@
+== Compliance Operator
+
+=== About the Compliance Operator
+The Compliance Operator lets OpenShift administrators describe the required compliance state of a cluster and provides them with an overview of gaps and ways to remediate them.
+
+It assesses the compliance of both the OpenShift Kubernetes API resources and the cluster nodes by utilizing OpenSCAP, a NIST-certified tool, to scan and enforce security policies provided by the content.
+
+=== Installing the Compliance Operator
+. In the OpenShift Container Platform web console, navigate to **Ecosystem** → **Software Catalog**.
+. Search for and select **Compliance Operator**, then click **Install**.
+. Set the **Installation Mode** to **A specific namespace on the cluster**.
+. Ensure the **Installed Namespace** is set to `openshift-compliance`. If the namespace does not exist, it will be created during installation.
+. Ensure the **Update Channel** is set to **stable** and the **Approval Strategy** is set to **Automatic**.
+. Click **Install**.
+. Verify the installation by navigating to the **Ecosystem** → **Installed Operators** page.
+. Ensure that **Compliance Operator** is listed in the `openshift-compliance` namespace with a status of **Succeeded**.
+
+=== Compliance Profiles
+. To get a list of compliance profiles available, run the following command.
++
+[source,bash]
+----
+$ oc get profile.compliance -n openshift-compliance
+NAME                       AGE     VERSION
+ocp4-cis                   9m13s   1.7.0
+ocp4-cis-1-7               9m14s   1.7.0
+ocp4-cis-node              9m14s   1.7.0
+ocp4-cis-node-1-7          9m14s   1.7.0
+...
+----
+
+=== Running Compliance Scans
+ODF CephFS CSI will be used to provision PVCs for compliance scans. The `ScanSetting` below sets `rawResultStorage.storageClassName` to `ocs-storagecluster-cephfs`, so the default StorageClass does not need to change.
+
+. To run Compliance scans using the `ocp4-cis` and `ocp4-cis-node` profiles, create the `ScanSetting` and `ScanSettingBinding` objects below.
++
+[source,yaml]
+----
+$ vi ocp-scansetting.yaml
+
+apiVersion: compliance.openshift.io/v1alpha1
+kind: ScanSetting
+metadata:
+  name: ocp-scansetting
+  namespace: openshift-compliance
+showNotApplicable: false
+rawResultStorage:
+  storageClassName: ocs-storagecluster-cephfs
+  nodeSelector:
+    node-role.kubernetes.io/worker: ''
+  pvAccessModes:
+    - ReadWriteMany
+  rotation: 3
+  size: 5Gi
+  tolerations:
+    - effect: NoExecute
+      key: node.kubernetes.io/not-ready
+      operator: Exists
+      tolerationSeconds: 300
+    - effect: NoExecute
+      key: node.kubernetes.io/unreachable
+      operator: Exists
+      tolerationSeconds: 300
+    - effect: NoSchedule
+      key: node.kubernetes.io/memory-pressure
+      operator: Exists
+schedule: '00 20 * * *'
+roles:
+  - master
+  - worker
+maxRetryOnTimeout: 3
+scanTolerations:
+  - operator: Exists
+----
++
+[source,yaml]
+----
+$ vi ocp-scansettingbinding.yaml
+
+apiVersion: compliance.openshift.io/v1alpha1
+kind: ScanSettingBinding
+metadata:
+  name: ocp-scansettingbinding
+  namespace: openshift-compliance
+profiles:
+  - name: ocp4-cis
+    kind: Profile
+    apiGroup: compliance.openshift.io/v1alpha1
+  - name: ocp4-cis-node
+    kind: Profile
+    apiGroup: compliance.openshift.io/v1alpha1
+settingsRef:
+  name: ocp-scansetting
+  kind: ScanSetting
+  apiGroup: compliance.openshift.io/v1alpha1
+----
++
+[source,bash]
+----
+$ oc create -f ocp-scansetting.yaml
+scansetting.compliance.openshift.io/ocp-scansetting created
+
+$ oc create -f ocp-scansettingbinding.yaml
+scansettingbinding.compliance.openshift.io/ocp-scansettingbinding created
+----
+
+. Scanner and aggregator pods will be spun up as part of the compliance scan.
++
+[source,yaml]
+----
+$ oc get po -n openshift-compliance
+
+NAME                                                      READY   STATUS              RESTARTS   AGE
+compliance-operator-c6bdcd77f-bjsq2                       1/1     Running             0          2m53s
+ocp4-cis-node-master-master-01.example.com-pod            0/2     Init:0/3            0          1s
+ocp4-cis-node-master-master-02.example.com-pod            0/2     Init:0/3            0          1s
+ocp4-cis-node-master-master-03.example.com-pod            0/2     Init:0/3            0          1s
+ocp4-cis-node-master-rs-84b9f86f85-nfx24                  0/1     ContainerCreating   0          1s
+ocp4-cis-node-worker-rs-bf4675b49-zktfd                   0/1     ContainerCreating   0          4s
+ocp4-cis-node-worker-worker-01.example.com-pod            0/2     Init:0/3            0          4s
+ocp4-cis-node-worker-worker-02.example.com-pod            0/2     Init:0/3            0          4s
+ocp4-cis-node-worker-worker-03.example.com-pod            0/2     Init:0/3            0          3s
+ocp4-cis-node-worker-worker-04.example.com-pod            0/2     Init:0/3            0          4s
+ocp4-cis-node-worker-worker-05.example.com-pod            0/2     Init:0/3            0          4s
+ocp4-cis-node-worker-worker-06.example.com-pod            0/2     Init:0/3            0          3s
+ocp4-openshift-compliance-pp-5b4768f9b4-q4455             1/1     Running             0          2m53s
+rhcos4-openshift-compliance-pp-59d7d8bf8d-qgp4n           1/1     Running             0          2m53s
+scan-result-7df7b48bff-j6gb4                              1/1     Running             0          2m53s
+----
+
+. Allow some time for the scan to run and the results to be aggregated.
++
+[source,bash]
+----
+$ oc get compliancescan -n openshift-compliance
+
+$ oc get compliancescan
+NAME                     PHASE   RESULT
+ocp4-cis-excluding-scc   DONE    COMPLIANT
+ocp4-cis                 DONE    NON-COMPLIANT
+ocp4-cis-node-master     DONE    COMPLIANT
+ocp4-cis-node-worker     DONE    COMPLIANT
+----
+
+=== Rescanning Compliance Reports
+. To perform a rescan, annotate the target `ComplianceScan` with the following command.
++
+[source,bash]
+----
+$ oc annotate compliancescans/ocp4-cis-node-worker -n openshift-compliance compliance.openshift.io/rescan=
+$ oc annotate compliancescans/ocp4-cis-node-master -n openshift-compliance compliance.openshift.io/rescan=
+$ oc annotate compliancescans/ocp4-cis -n openshift-compliance compliance.openshift.io/rescan=
+----
+
+=== Retrieve Compliance Scan Reports
+The Compliance Operator generates and stores raw results in `PersistentVolumes`.
+
+. To retrieve these results, a helper pod must be deployed to mount the compliance scan `PersistentVolumes`, allowing for direct access to the data.
++
+[source,yaml]
+----
+$ vi scan-result-pod.yaml
+
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: scan-result
+  namespace: openshift-compliance
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: scan-result
+  template:
+    metadata:
+      labels:
+        app: scan-result  
+    spec:
+      volumes:
+        - name: cis-scan-volume
+          persistentVolumeClaim:
+            claimName: ocp4-cis
+        - name: master-scan-volume
+          persistentVolumeClaim:
+            claimName: ocp4-cis-node-master
+        - name: worker-scan-volume
+          persistentVolumeClaim:
+            claimName: ocp4-cis-node-worker
+      containers:
+        - name: container
+          command:
+            - sleep
+          ports:
+            - containerPort: 8080
+              protocol: TCP
+          imagePullPolicy: IfNotPresent
+          volumeMounts:
+            - name: cis-scan-volume
+              mountPath: /cis-scan-results
+            - name: master-scan-volume
+              mountPath: /master-scan-results
+            - name: worker-scan-volume
+              mountPath: /worker-scan-results
+          terminationMessagePolicy: File
+          image: registry.redhat.io/ubi8/ubi:latest
+          args:
+            - '2000'
+      restartPolicy: Always
+      terminationGracePeriodSeconds: 30
+      dnsPolicy: ClusterFirst
+      securityContext: {}
+----
++
+[source,bash]
+----
+$ oc apply -f scan-result-pod.yaml
+deployment/scan-result created
+----
+
+. Copy the reports from the helper pod to your local directory.
++
+[source,bash]
+----
+$ oc get pods -n openshift-compliance | grep scan-result
+
+# Replace scan-result-xxxxx with the pod name from the command above
+$ mkdir cis-scan-results master-scan-results worker-scan-results
+
+$ oc cp scan-result-xxxxx:/master-scan-results -n openshift-compliance ./master-scan-results
+tar: Removing leading `/' from member names
+
+$ oc cp scan-result-xxxxx:/worker-scan-results -n openshift-compliance ./worker-scan-results
+tar: Removing leading `/' from member names
+
+$ oc cp scan-result-xxxxx:/cis-scan-results -n openshift-compliance ./cis-scan-results
+tar: Removing leading `/' from member names
+----
+
+. Convert the raw result (ARF) into HTML using the `openscap-scanner` binary. You may then view the file using a PDF reader or web browser.
++
+[source,bash]
+----
+# Install packages
+$ sudo dnf install bzip2
+$ sudo dnf install openscap-scanner
+
+# Unzip files in all three result directories (raw results are in numbered subdirectories)
+$ find cis-scan-results master-scan-results worker-scan-results -name "*.bzip2" -exec bunzip2 {} \;
+$ find cis-scan-results master-scan-results worker-scan-results -name "*.out" -exec mv {} {}.xml \;
+$ for file in $(find cis-scan-results master-scan-results worker-scan-results -name "*.xml"); do oscap xccdf generate report "$file" > "$file.html"; done
+----
+
+=== Work Done to Resolve Non-Compliant Items
+The following non-compliant items within the customer environment were remediated as part of this engagement. 
+
+This section identifies the items addressed. However, please refer to the Compliance report for detailed explanations and in-depth remediation steps.
+
+==== ocp4-cis-ingress-controller-tls-cipher-suites
+. Edit the IngressController to include the list of recommended cipher suites.
++
+[source,yaml]
+----
+$ vi ingress-tls-patch.yaml
+
+apiVersion: operator.openshift.io/v1
+kind: IngressController
+metadata:
+  name: default
+  namespace: openshift-ingress-operator
+spec:
+  tlsSecurityProfile:
+    type: Custom
+    custom:
+      minTLSVersion: VersionTLS12
+      ciphers:
+      - ECDHE-ECDSA-AES128-GCM-SHA256
+      - ECDHE-RSA-AES128-GCM-SHA256
+      - ECDHE-ECDSA-CHACHA20-POLY1305
+      - ECDHE-RSA-AES256-GCM-SHA384
+      - ECDHE-RSA-CHACHA20-POLY1305
+      - ECDHE-ECDSA-AES256-GCM-SHA384
+      - TLS_AES_128_GCM_SHA256
+      - TLS_AES_256_GCM_SHA384
+      - TLS_CHACHA20_POLY1305_SHA256
+----
+[source,bash]
+----
+$ oc patch ingresscontroller default -n openshift-ingress-operator --type=merge --patch-file ingress-tls-patch.yaml
+ingresscontroller.operator.openshift.io/default patched
+----
+
+==== ocp4-cis-audit-profile-set
+. Edit the `APIServer` to use `WriteRequestBodies` profile.
++
+[source,bash]
+----
+$ oc patch apiserver cluster --type=merge -p '{"spec":{"audit":{"profile":"WriteRequestBodies"}}}'
+----
+
+==== ocp4-cis-api-server-encryption-provider-cipher1
+. Edit the `APIServer` to use `aesgcm` encryption.
++
+[source,bash]
+----
+$ oc patch apiserver cluster --type=merge -p '{"spec":{"encryption":{"type":"aesgcm"}}}'
+----
++
+Encryption is complete when the `Encrypted` condition reports `EncryptionCompleted`.
++
+[source,bash]
+----
+$ oc get openshiftapiserver -o=jsonpath='{range .items[0].status.conditions[?(@.type=="Encrypted")]}{.reason}{"\n"}{end}'
+$ oc get kubeapiserver -o=jsonpath='{range .items[0].status.conditions[?(@.type=="Encrypted")]}{.reason}{"\n"}{end}'
+----
+
+==== Ensure that application namespaces have Network Policies defined
+. A project template that autocreates multiple `NetworkPolicies` to enforce multitenancy isolation upon new namespace creation has been configured.
++
+[source,yaml]
+----
+$ vi multi-tenancy-template.yaml
+
+apiVersion: template.openshift.io/v1
+kind: Template
+metadata:
+  name: multi-tenancy-project-request
+  namespace: openshift-config
+objects:
+- apiVersion: project.openshift.io/v1
+  kind: Project
+  metadata:
+    annotations:
+      openshift.io/description: ${PROJECT_DESCRIPTION}
+      openshift.io/display-name: ${PROJECT_DISPLAYNAME}
+      openshift.io/requester: ${PROJECT_REQUESTING_USER}
+    name: ${PROJECT_NAME}
+- apiVersion: rbac.authorization.k8s.io/v1
+  kind: RoleBinding
+  metadata:
+    name: admin
+    namespace: ${PROJECT_NAME}
+  roleRef:
+    apiGroup: rbac.authorization.k8s.io
+    kind: ClusterRole
+    name: admin
+  subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: User
+    name: ${PROJECT_ADMIN_USER}
+- apiVersion: networking.k8s.io/v1
+  kind: NetworkPolicy
+  metadata:
+    name: allow-from-kube-apiserver-operator
+  spec:
+    ingress:
+    - from:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: openshift-kube-apiserver-operator
+        podSelector:
+          matchLabels:
+            app: kube-apiserver-operator
+    policyTypes:
+    - Ingress
+- apiVersion: networking.k8s.io/v1
+  kind: NetworkPolicy
+  metadata:
+    name: allow-same-namespace
+  spec:
+    podSelector: {}
+    ingress:
+    - from:
+      - podSelector: {}
+- apiVersion: networking.k8s.io/v1
+  kind: NetworkPolicy
+  metadata:
+    name: allow-from-openshift-monitoring
+  spec:
+    ingress:
+    - from:
+      - namespaceSelector:
+          matchLabels:
+            network.openshift.io/policy-group: monitoring
+    podSelector: {}
+    policyTypes:
+    - Ingress
+- apiVersion: networking.k8s.io/v1
+  kind: NetworkPolicy
+  metadata:
+    name: allow-from-openshift-ingress
+  spec:
+    ingress:
+    - from:
+      - namespaceSelector:
+          matchLabels:
+            policy-group.network.openshift.io/ingress: ""
+    podSelector: {}
+    policyTypes:
+    - Ingress
+- apiVersion: networking.k8s.io/v1
+  kind: NetworkPolicy
+  metadata:
+    name: allow-from-openshift-console
+  spec:
+    ingress:
+    - from:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: openshift-console
+    podSelector: {}
+    policyTypes:
+    - Ingress
+- apiVersion: networking.k8s.io/v1
+  kind: NetworkPolicy
+  metadata:
+    name: deny-by-default
+  spec:
+    podSelector: {}
+    policyTypes:
+    - Ingress
+    ingress: []
+parameters:
+- name: PROJECT_NAME
+- name: PROJECT_DISPLAYNAME
+- name: PROJECT_DESCRIPTION
+- name: PROJECT_ADMIN_USER
+- name: PROJECT_REQUESTING_USER
+----
++
+[source,yaml]
+----
+$ vi project-config.yaml
+
+apiVersion: config.openshift.io/v1
+kind: Project
+metadata:
+  name: cluster
+spec:
+  projectRequestTemplate:
+    name: multi-tenancy-project-request
+----
++
+[source,bash]
+----
+$ oc apply -f multi-tenancy-template.yaml
+$ oc patch project.config.openshift.io cluster --patch="$(cat project-config.yaml)" --type=merge
+----
+
+. For existing application namespaces, create the `NetworkPolicies` manually.
++
+[source,yaml]
+----
+$ vi netpol.yaml
+
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-from-kube-apiserver-operator
+spec:
+  ingress:
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: openshift-kube-apiserver-operator
+      podSelector:
+        matchLabels:
+          app: kube-apiserver-operator
+  policyTypes:
+  - Ingress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-same-namespace
+spec:
+  podSelector: {}
+  ingress:
+  - from:
+    - podSelector: {}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-from-openshift-monitoring
+spec:
+  ingress:
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          network.openshift.io/policy-group: monitoring
+  podSelector: {}
+  policyTypes:
+  - Ingress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-from-openshift-ingress
+spec:
+  ingress:
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          policy-group.network.openshift.io/ingress: ""
+  podSelector: {}
+  policyTypes:
+  - Ingress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-from-openshift-console
+spec:
+  ingress:
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: openshift-console
+  podSelector: {}
+  policyTypes:
+  - Ingress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: deny-by-default
+spec:
+  podSelector: {}
+  policyTypes:
+  - Ingress
+  ingress: []
+----
++
+[source,bash]
+----
+$ oc apply -f netpol.yaml -n <NAMESPACE>
+----
+
+==== Limit Container Capabilities
+Due to the clusters running OpenShift Data Foundation which requires privileged `SecurityContextConstraints`, we are unable to remove them for the cluster. 
+
+Hence, we created a `TailoredProfile` to provide exceptions for the SCCs specified below, and to exempt platform namespaces that do not use the `openshift-` or `kube-` prefix from the network policy rule:
+
+[source,yaml]
+----
+$ vi ocp4-cis-excluding-scc.yaml
+
+apiVersion: compliance.openshift.io/v1alpha1
+kind: TailoredProfile
+metadata:
+  name: ocp4-cis-excluding-scc
+  namespace: openshift-compliance
+spec:
+  title: "Custom TailoredProfile that excludes SCCs from ocp4-cis"
+  extends: ocp4-cis
+  description: "Excluding specific SCCs from OCP-CIS rules for storage and internal services, and exempting platform namespaces from the network policy rule"
+  setValues:
+  - name: ocp4-var-sccs-with-allowed-capabilities-regex
+    rationale: "To exclude extra SCC's from OCP-CIS rule"
+    value: ^noobaa$|^rook-ceph-csi$|^privileged|^hostnetwork-v2|^nonroot-v2|^restricted-v2$|^noobaa-endpoint$|^rook-ceph$
+  - name: ocp4-var-network-policies-namespaces-exempt-regex
+    rationale: "Platform namespaces that do not use the openshift- or kube- prefix do not need a NetworkPolicy. The openshift and kube prefixes stay in the regex."
+    value: "^openshift.*|^kube.*|^default$|^open-cluster-management.*|^multicluster-engine$|^metallb-system$|^stackrox$|^quay-enterprise$|^ldap-sync$|^rhacs-operator$|^hypershift$|^clusters.*|^local-cluster$|^openshift-adp$"
+----
+[source,bash]
+----
+$ oc apply -f ocp4-cis-excluding-scc.yaml -n openshift-compliance
+
+# Wait until the TailoredProfile is READY before using it
+$ oc get tailoredprofile ocp4-cis-excluding-scc -n openshift-compliance
+----
+
+. Edit the `ocp-scansettingbinding ScanSettingBinding` resource to include the `ocp4-cis-excluding-scc TailoredProfile` reference.
++
+[source,yaml]
+----
+$ oc edit scansettingbinding ocp-scansettingbinding -n openshift-compliance
+
+apiVersion: compliance.openshift.io/v1alpha1
+kind: ScanSettingBinding
+metadata:
+  name: ocp-scansettingbinding
+  namespace: openshift-compliance
+profiles:
+  - name: ocp4-cis                              # <--- REMOVE THESE 3 LINES
+    kind: Profile                               # 
+    apiGroup: compliance.openshift.io/v1alpha1  #
+  - name: ocp4-cis-node
+    kind: Profile
+    apiGroup: compliance.openshift.io/v1alpha1
+  - name: ocp4-cis-excluding-scc                    # <--- ADD THESE 3 LINES
+    kind: TailoredProfile                       #
+    apiGroup: compliance.openshift.io/v1alpha1  #
+settingsRef:
+  name: ocp-scansetting
+  kind: ScanSetting
+  apiGroup: compliance.openshift.io/v1alpha1
+----
+
+==== Ensure that kubeadmin secret has been removed
+. After you define an identity provider and create a new `cluster-admin` user, you can remove the `kubeadmin` to improve cluster security.
++
+[source,bash]
+----
+$ oc delete secret kubeadmin -n kube-system
+----
+
+==== Allowed registries are configured
+The configuration `registrySources.allowedRegistries` determines the permitted registries that the OpenShift container runtime can access for builds and pods. 
+
+. This configuration setting ensures that all registries other than those specified are blocked. You can set the allowed repositories by applying the following manifest below.
++
+[source,bash,subs="attributes+"]
+----
+$ vi allowed-registries-patch.yaml
+
+spec:
+  registrySources:
+    allowedRegistries:
+    - quay.io
+    - registry.connect.redhat.com
+    - registry.redhat.io
+    - registry.k8s.io
+    - image-registry.openshift-image-registry.svc:5000
+    - {ocp_mirror_registry_server}:{ocp_mirror_registry_port}
+----
++
+[source,bash]
+----
+$ oc patch image.config.openshift.io cluster --patch="$(cat allowed-registries-patch.yaml)" --type=merge
+----
+
+==== Allowed registries for import are configured
+The configuration `allowedRegistriesForImport` limits the container image registries from which normal users may import images. This is important to control, as a user who can stand up a malicious registry can then import content which claims to include the SHAs of legitimate content layers. 
+
+. You can set the allowed repositories for import by applying the following manifest below.
++
+[source,bash,subs="attributes+"]
+----
+$ vi allowed-registries-import-patch.yaml
+
+spec:
+  allowedRegistriesForImport:
+  - domainName: {ocp_mirror_registry_server}:{ocp_mirror_registry_port}
+    insecure: false
+  - domainName: image-registry.openshift-image-registry.svc:5000
+    insecure: false
+----
++
+[source,bash]
+----
+$ oc patch image.config.openshift.io cluster --patch="$(cat allowed-registries-import-patch.yaml)" --type=merge
+----

@@ -1,0 +1,57 @@
+== TCPDump
+
+=== Worker Node
+Run these from an `oc debug node/<node>` session after `chroot /host` as needed.
+[source,bash]
+----
+NAME=my-app-pod
+NAMESPACE=my-app-namespace
+pod_id=$(chroot /host crictl pods --namespace ${NAMESPACE} --name ${NAME} -q)
+ns_path="/host/$(chroot /host bash -c "crictl inspectp $pod_id | jq '.info.runtimeSpec.linux.namespaces[]|select(.type==\"network\").path' -r")"
+nsenter_parameters="--net=${ns_path}"
+nsenter $nsenter_parameters -- chroot /host ip a
+INTERFACE=eth0
+nsenter $nsenter_parameters -- tcpdump -nn -i ${INTERFACE} -w /host/tmp/${HOSTNAME}_$(date +\%d_%m_%Y-%H_%M_%S-%Z).pcap -C 100
+----
+
+=== Egress Node
+[source,bash]
+----
+# Check which interface is the Egress IP
+$ ip a | grep -i <egress>
+
+tcpdump -nn -i ens192 -w /host/tmp/${HOSTNAME}_$(date +\%d_%m_%Y-%H_%M_%S-%Z).pcap
+----
+
+=== Router Node
+[source,bash]
+----
+NAME=router-default-64b58f4d9d-xqr4z
+NAMESPACE=openshift-ingress
+pod_id=$(chroot /host crictl pods --namespace ${NAMESPACE} --name ${NAME} -q)
+ns_path="/host/$(chroot /host bash -c "crictl inspectp $pod_id | jq '.info.runtimeSpec.linux.namespaces[]|select(.type==\"network\").path' -r")"
+nsenter_parameters="--net=${ns_path}"
+nsenter $nsenter_parameters -- chroot /host ip a
+INTERFACE=eth0
+nsenter $nsenter_parameters -- tcpdump -nn -i ${INTERFACE} -w /host/tmp/${HOSTNAME}_$(date +\%d_%m_%Y-%H_%M_%S-%Z).pcap -C 100
+----
+
+=== HAProxy
+[source,bash]
+----
+# src -> Source
+tcpdump -nn -i ${INTERFACE} -w /host/tmp/${HOSTNAME}_$(date +\%d_%m_%Y-%H_%M_%S-%Z).pcap 'src <IP> or src <IP>'
+
+# dst -> Destination
+tcpdump -nn -i ${INTERFACE} -w /host/tmp/${HOSTNAME}_$(date +\%d_%m_%Y-%H_%M_%S-%Z).pcap 'dst <IP> or dst <IP>'
+
+# Example
+tcpdump -nn -i ens224 -w /host/tmp/${HOSTNAME}_$(date +\%d_%m_%Y-%H_%M_%S-%Z).pcap 'src 192.168.1.100 or src 192.168.1.101'
+----
+
+=== Concurrent connection count from IP source
+[source,bash]
+----
+$ ss -Htan sport = :443 | awk '{print $5}' | awk -F: '{print $1}' | sort | uniq -c | sort -nr > /tmp/iplist.txt
+$ cat /tmp/iplist.txt
+----

@@ -1,0 +1,218 @@
+== Red Hat Advanced Cluster Security (ACS)
+
+=== Installing the ACS Operator
+. In the OpenShift Container Platform web console, navigate to **Ecosystem** → **Software Catalog**.
+. Search for and select **Advanced Cluster Security for Kubernetes**, then click **Install**.
+. Set the **Installation Mode** to **All namespaces on the cluster**.
+. Ensure the **Installed Namespace** is set to `rhacs-operator`. If the namespace does not exist, it will be created during installation.
+. Ensure the **Update Channel** is set to **stable** and the **Approval Strategy** is set to **Automatic**.
+. Click **Install**.
+. Verify the installation by navigating to the **Ecosystem** → **Installed Operators** page.
+. Ensure that **Advanced Cluster Security for Kubernetes** is listed in the `rhacs-operator` namespace with a status of **Succeeded**.
+
+NOTE: The ACS operator runs in the `rhacs-operator` namespace. The ACS Central instance is deployed separately in the `stackrox` project, created below.
+
+=== Creating the Central Instance
+. Create the `stackrox` namespace for ACS Central Hub.
++
+[source,bash]
+----
+$ oc new-project stackrox
+----
+
+. Create the Central Hub instance with taints & tolerations.
++
+[source,yaml]
+----
+$ vi stackrox-central.yaml
+
+apiVersion: platform.stackrox.io/v1alpha1
+kind: Central
+metadata:
+  name: stackrox-central-services
+  namespace: stackrox
+spec:
+  central:
+    nodeSelector:
+      node-role.kubernetes.io/hub: ""
+    tolerations:
+    - effect: NoSchedule
+      key: node-role.kubernetes.io/hub
+      operator: Exists
+    db:
+      isEnabled: Default
+      nodeSelector:
+        node-role.kubernetes.io/hub: ""
+      persistence:
+        persistentVolumeClaim:
+          claimName: central-db
+          size: 200Gi
+          storageClassName: <STORAGECLASS>
+      tolerations:
+      - effect: NoSchedule
+        key: node-role.kubernetes.io/hub
+        operator: Exists
+    exposure:
+      loadBalancer:
+        enabled: false
+        port: 443
+      nodePort:
+        enabled: false
+      route:
+        enabled: true
+    persistence:
+      persistentVolumeClaim:
+        claimName: stackrox-db
+    telemetry:
+      enabled: true
+  egress:
+    connectivityPolicy: Offline
+  monitoring:
+    openshift:
+      enabled: true
+  scanner:
+    analyzer:
+      nodeSelector:
+        node-role.kubernetes.io/hub: ""
+      tolerations:
+      - effect: NoSchedule
+        key: node-role.kubernetes.io/hub
+        operator: Exists
+    db:
+      nodeSelector:
+        node-role.kubernetes.io/hub: ""
+      tolerations:
+      - effect: NoSchedule
+        key: node-role.kubernetes.io/hub
+        operator: Exists
+----
++
+[source,bash]
+----
+$ oc apply -f stackrox-central.yaml
+----
+
+. A password for the `admin` user has been automatically generated and stored in the `password` entry of the `central-htpasswd` secret.
++
+[source,bash]
+----
+$ oc -n stackrox get secret central-htpasswd -o go-template='{{index .data "password" | base64decode}}'
+----
+
+. Access the central hub on the web browser.
++
+[source,bash]
+----
+$ oc get routes -n stackrox | grep central
+----
+
+=== SecuredCluster Onboarding
+Before onboarding a cluster to the Central Hub, we need to generate the Cluster Init Bundle first:
+
+. On the RHACS portal, navigate to **Platform Configuration** → **Clusters**.
+. Click on **Init bundles** (shown as **Cluster Registration Secrets** in newer RHACS versions).
+. Click **Generate bundle**.
+. Enter a name for the cluster init bundle and click **Generate**.
+. Click **Download Kubernetes Secret File** to download the generated bundle.
+. Run the following command to create the required resources on the cluster that will allow the services on the secured clusters to communicate with Central.
++
+[source,bash]
+----
+$ oc apply -f <CLUSTER-NAME>-cluster-init-secrets.yaml -n stackrox
+
+secret/collector-tls created
+secret/sensor-tls created
+secret/admission-control-tls created
+----
+
+. Create a SecuredCluster CR.
++
+[source,yaml,subs="attributes+"]
+----
+$ vi stackrox-securedcluster.yaml
+
+apiVersion: platform.stackrox.io/v1alpha1
+kind: SecuredCluster
+metadata:
+  name: stackrox-secured-cluster-services
+  namespace: stackrox
+spec:
+  monitoring:
+    openshift:
+      enabled: true
+  auditLogs:
+    collection: Auto
+  admissionControl:
+    listenOnUpdates: true
+    bypass: BreakGlassAnnotation
+    contactImageScanners: DoNotScanInline
+    listenOnCreates: true
+    replicas: 3
+    timeoutSeconds: 3
+    listenOnEvents: true
+  scanner:
+    analyzer:
+      scaling:
+        autoScaling: Enabled
+        maxReplicas: 5
+        minReplicas: 2
+        replicas: 3
+    scannerComponent: AutoSense
+  perNode:
+    collector:
+      collection: CORE_BPF
+      imageFlavor: Regular
+    taintToleration: TolerateTaints
+  centralEndpoint: central.stackrox.svc:443
+  clusterName: {ocp_name}
+----
++
+[source,bash]
+----
+$ oc apply -f stackrox-securedcluster.yaml
+securedcluster.platform.stackrox.io/stackrox-secured-cluster-services created
+----
++
+NOTE: Use `CORE_BPF` for collector collection. `EBPF` / `KernelModule` are legacy values and should be migrated to `CORE_BPF` on current RHACS versions.
+
+=== Configure CA for ACS Hub
+. To use a custom CA for ACS Hub, delete the existing custom certificate’s secret.
++
+[source,bash]
+----
+$ oc delete secret central-default-tls-cert -n stackrox --ignore-not-found
+secret/central-default-tls-cert deleted
+----
+
+. Create a new secret consisting of the custom CA cert and key.
++
+[source,bash]
+----
+$ oc create secret tls central-default-tls-cert -n stackrox --cert=<server_cert.pem> --key=<server_key.key>
+secret/central-default-tls-cert created
+----
+
+. Restart Central so that it loads the new certificate. This is only needed when replacing an existing certificate.
++
+[source,bash]
+----
+$ oc delete pod -n stackrox -l app=central
+----
+
+=== Offline Vulnerability Data
+With `connectivityPolicy: Offline`, Central cannot download vulnerability definitions. Upload them manually, and repeat periodically to keep them current.
+
+. On a host with internet access, download the vulnerability definitions with `roxctl`.
++
+[source,bash]
+----
+$ roxctl scanner download-db --scanner-db-file scanner-vuln-updates.zip
+----
+
+. Transfer the file to the bastion, then upload it to Central.
++
+[source,bash]
+----
+$ export ROX_CENTRAL_ADDRESS=$(oc get route central -n stackrox -o jsonpath='{.spec.host}'):443
+$ roxctl -e "$ROX_CENTRAL_ADDRESS" scanner upload-db --scanner-db-file scanner-vuln-updates.zip
+----

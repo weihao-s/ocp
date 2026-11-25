@@ -1,0 +1,61 @@
+== Setup RPM source using Binary DVD
+. Download the *Red Hat Enterprise Linux 9.x Binary DVD* from the https://access.redhat.com/downloads/content/rhel[Red Hat Software & Download Center webpage], and mount the ISO onto the mirror registry and bastion servers.
+
+. Create the mount point and attach the ISO to the `/cdrom` directory.
++
+[source,bash]
+----
+$ sudo mkdir /cdrom
+$ sudo mount /path/to/rhel9-image.iso /cdrom
+----
+
+. Create a new repository configuration file to point to the RHEL ISO mount point.
++
+[source,bash]
+----
+$ sudo vi /etc/yum.repos.d/local.repo
+
+[dvd-BaseOS]
+name=DVD for RHEL9 - BaseOS
+baseurl=file:///cdrom/BaseOS
+enabled=1
+gpgcheck=0
+gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-redhat-release
+
+[dvd-AppStream]
+name=DVD for RHEL9 - AppStream
+baseurl=file:///cdrom/AppStream
+enabled=1
+gpgcheck=0
+gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-redhat-release
+----
+
+. Clean the package manager cache and verify that the local repositories are correctly recognized and enabled.
++
+[source,bash]
+----
+$ sudo dnf clean all
+
+$ sudo dnf repolist enabled
+...
+repo id                                                   repo name
+dvd-AppStream                                             DVD for RHEL9 - AppStream
+dvd-BaseOS                                                DVD for RHEL9 - BaseOS
+----
+
+. Add the following entry to `/etc/fstab` to make the ISO mount persistent.
++
+[source,bash]
+----
+$ sudo vi /etc/fstab
+...
+/path/to/rhel9-image.iso  /cdrom    iso9660   loop,ro    0  0
+----
+
+. Mount all filesystems listed in `/etc/fstab`.
++
+[source,bash]
+----
+$ sudo systemctl daemon-reload
+$ sudo mount -a
+----

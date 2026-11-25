@@ -1,0 +1,177 @@
+== Cluster Overview - {ocp_name}
+
+=== Cluster Details
+[cols="1,2",options="header"]
+|===
+|Detail | Value 
+
+|Cluster Name
+|{ocp_name}
+
+|Base Domain
+|{ocp_domain}
+
+|Cluster Type
+|Compact
+
+|Platform
+|None
+
+|Installation Method
+|Agent-Based Installer (ABI)
+
+|Connected/Disconnected
+|Disconnected
+
+|OCP Version
+|{ocp_version_full}
+
+|Cluster Network
+|10.128.0.0/16
+
+|Host Prefix
+|23
+
+|Service Network
+|172.30.0.0/16
+
+|DNS
+|#TODO#
+
+|NTP
+|#TODO#
+
+|===
+
+=== Cluster Sizing
+
+[cols="3,2,2,2,2,2,2,2",options="header"]
+|===
+|Hostname | Hardware | IP | Role | CPU | RAM | Local Disk | OS
+
+|rhel-kvm.{ocp_name}.{ocp_domain}
+|#TODO#
+|#TODO#
+|KVM
+|48
+|512GB
+|6.4TB
+|RHEL9
+
+|{ocp_bastion_host}
+|VM
+|#TODO#
+|Bastion
+|4
+|8GB
+|100GB
+|RHEL9
+
+|{ocp_mirror_registry_node1}
+|VM
+|#TODO#
+|Mirror Registry
+|4
+|8GB
+|100GB (OS) + 1000GB (Quay)
+|RHEL9
+
+ifdef::registry_ha[]
+|{ocp_mirror_registry_node2}
+|VM
+|#TODO#
+|Mirror Registry
+|4
+|8GB
+|100GB (OS) + 1000GB (Quay)
+|RHEL9
+endif::[]
+
+|nginx-dp1.{ocp_name}.{ocp_domain}
+|VM
+|#TODO#
+|Load Balancer
+|4
+|8GB
+|100GB
+|RHEL9
+
+|nginx-dp2.{ocp_name}.{ocp_domain}
+|VM
+|#TODO#
+|Load Balancer
+|4
+|8GB
+|100GB
+|RHEL9
+|===
+
+*Virtual IP (VIP)*
+[cols="1,2,1,1",options="header"]
+|===
+|Hostname | FQDN | Virtual IP | Backend IPs
+
+|Mirror Registry  | {ocp_mirror_registry_server} | #TODO# | {ocp_mirror_registry_node1}, {ocp_mirror_registry_node2}
+|Load Balancer    | {ocp_lb_host} | #TODO# | nginx-dp1.{ocp_name}.{ocp_domain}, nginx-dp2.{ocp_name}.{ocp_domain}
+|===
+
+*Cluster Nodes*
+[cols="3,2,2,2,2,2,2,2",options="header"]
+|===
+|Hostname | Hardware | IP | Role | CPU | RAM | Local Disk | OS
+
+|node1.{ocp_name}.{ocp_domain}
+|#TODO#
+|#TODO#
+|Master + Worker
+|2 x 28
+|1024GB
+|2 x 480GB SSD (RAID1) +
+
+3x 6.4TB NVMe + 
+
+1 x 960GB MU SATA (SSD) +
+
+1 x 480GB RI SATA (SSD)
+|RHCOS
+
+|node2.{ocp_name}.{ocp_domain}
+|#TODO#
+|#TODO#
+|Master + Worker
+|2 x 28
+|1024GB
+|2 x 480GB SSD (RAID1) +
+
+3x 6.4TB NVMe + 
+
+1 x 960GB MU SATA (SSD) +
+
+1 x 480GB RI SATA (SSD)
+|RHCOS
+
+|node3.{ocp_name}.{ocp_domain}
+|#TODO#
+|#TODO#
+|Master + Worker
+|2 x 28
+|1024GB
+|2 x 480GB SSD (RAID1) +
+
+3x 6.4TB NVMe + 
+
+1 x 960GB MU SATA (SSD) +
+
+1 x 480GB RI SATA (SSD)
+|RHCOS
+|===
+
+*Storage Providers*
+[cols="1,4",options="header"]
+|===
+|Storage Type | Container Storage Interface (CSI)
+
+|Block       | Ceph Block Pool (RBD)
+|Filesystem  | Ceph File System (CephFS)
+|Object (S3) | Multicloud Object Gateway (NooBaa) / Ceph Object Gateway (RGW)
+|===

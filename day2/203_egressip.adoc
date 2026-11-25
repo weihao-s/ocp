@@ -1,0 +1,150 @@
+[[day2-egressip]]
+== Egress IP
+
+=== Overview
+By configuring an egress IP address for a project, all outgoing external connections from the specified project will share the same, fixed source IP address. External resources can recognize traffic from a particular project based on the egress IP address. An egress IP address assigned to a project is different from the egress router, which is used to send traffic to specific destinations.
+
+Egress IP addresses are implemented as additional IP addresses on the primary network interface of the node and must be in the same subnet as the node’s primary IP address.
+
+IMPORTANT: Environment should have Egress IP nodes which belongs to another subnet/VLAN, different from the primary subnet where all other cluster nodes are running.
+
+NOTE: Current OpenShift Container Platform clusters use **OVNKubernetes**. The OpenShiftSDN `hostsubnet` / `netnamespace` method below is only for legacy clusters still on SDN.
+
+=== Pre-checks
+. Ensure that the EgressIP that you'll be assigning to a namespace isn't already being used currently.
++
+[source,bash]
+----
+$ oc get egressip -A
+$ oc get egressip -o yaml | grep -i <EgressIP-to-be-used>
+
+## If there are results returning, then the EgressIP is already being used.
+## Please do not proceed and use a new IP instead.
+## If you do, then there will be an IP conflict as two namespaces are trying to use the same EgressIP which will cause application issues.
+----
+
+=== Assigning Egress IP
+==== OVNKubernetes
+If you create `EgressIP` objects prior to labeling any nodes in your cluster for egress IP assignment, OpenShift Container Platform might assign every egress IP address to the first node with the `k8s.ovn.org/egress-assignable: ""` label.
+
+To ensure that egress IP addresses are widely distributed across nodes in the cluster, always apply the label to the nodes you intent to host the egress IP addresses before creating any `EgressIP` objects.
+
+[source,bash]
+----
+$ oc label nodes <node_name> k8s.ovn.org/egress-assignable=""
+----
+
+Create the `EgressIP` object.
+[source,yaml]
+----
+$ vi egressip-project.yaml
+
+apiVersion: k8s.ovn.org/v1
+kind: EgressIP
+metadata:
+  name: egressip-project
+spec:
+  egressIPs:
+  - 192.168.126.10
+  - 192.168.126.102
+  namespaceSelector:
+    matchLabels:
+      env: prod
+----
++
+[source,bash]
+----
+$ oc apply -f egressip-project.yaml
+egressips.k8s.ovn.org/egressip-project created
+
+$ oc get egressip
+----
+
+==== OpenShiftSDN (legacy)
+Indicate which nodes can host egress IP addresses by setting the `egressCIDRs` parameter for each host:
+[source,bash]
+----
+$ oc patch hostsubnet <node_name> --type=merge -p \
+  '{
+    "egressCIDRs": [
+      "<ip_address_range>", "<ip_address_range>"
+    ]
+  }'
+----
+
+For example, to set `node1` and `node2` to host egress IP addresses in the range 192.168.1.0 to 192.168.1.255:
+[source,bash]
+----
+$ oc patch hostsubnet node1 --type=merge -p '{"egressCIDRs": ["192.168.1.0/24"]}'
+$ oc patch hostsubnet node2 --type=merge -p '{"egressCIDRs": ["192.168.1.0/24"]}'
+----
+
+Patch the `netnamespace` object to your namespace.
+[source,bash]
+----
+$ oc patch netnamespace project --type=merge -p '{"egressIPs": ["192.168.1.100", "192.168.1.101"]}'
+$ oc get netnamespaces <project>
+----
+
+=== Egress IP Connectivity Test
+To test for EgressIP connectivity, RSH into a pod and curl to an external endpoint.
+[source,bash]
+----
+$ oc rsh <test-pod>
+
+sh-4.2$ curl -Iv http://172.16.2.100:80/OCP4/worker.ign
+About to connect () to 172.16.2.100 port 80 (#0)
+Trying 172.16.2.100...
+Connected to 172.16.2.100 (172.16.2.100) port 80 (#0)
+HTTP/1.1 200 OK
+----
+
+On destination end (172.16.2.100), check destination logs showing Egress IP address of the namespace.
+[source,bash]
+----
+$ tail -10 /var/log/httpd/access_log
+
+192.168.126.10 - - [26/Aug/2025:15:25:06 +0800] "HEAD /OCP4/worker.ign HTTP/1.1" 200 - "-" "curl/7.29.0"
+----
+
+=== Stale EgressIP
+This only happens if cluster is using `NNCP` from `NMStateOperator`, known bug as per Red Hat.
+App team reported route not accessible even though pod is running and health is OK.
+
+To check for stale Egress:
+
+. Check whether there is NMState Operator in cluster
++
+[source,bash]
+----
+$ oc get subs -A | grep -i nmstate
+----
+
+. Check duplicate IP in Egress Node
++
+[source,bash]
+----
+$ oc debug node/<EGRESS-NODE>
+
+$ chroot /host
+$ cat /etc/NetworkManager/system-connections/ens192.nmconnection
+...
+address1=10.XX.XX.X/24   <--- THIS PARTICULAR LINE SHOULD ONLY HAVE 1 NODE IP WHICH IS THE EGRESS NODE IP
+                               IF ANY EXTRA = STALE IP
+----
+
+To resolve it, simply unassign and reassign Egress IP.
+
+For OVNKubernetes:
+[source,bash]
+----
+$ oc delete egressip egressip-project
+$ oc apply -f egressip-project.yaml
+----
+
+For OpenShiftSDN (legacy):
+[source,bash]
+----
+$ oc patch netnamespace project --type=merge -p '{"egressIPs": []}'
+$ oc patch netnamespace project --type=merge -p '{"egressIPs": ["192.168.1.100", "192.168.1.101"]}'
+----

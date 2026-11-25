@@ -1,0 +1,171 @@
+== Mirror Registry in Disconnected Environment
+
+=== About the Mirror Registry
+The mirror registry for Red Hat OpenShift is a small and streamlined container registry that you can use as
+a target for mirroring the required container images of OpenShift Container Platform for disconnected
+installations.
+
+=== Generating Self-Signed Certificate for HA Mirror Registry
+Since we are setting up a High Availability (HA) mirror registry, we need to generate a self-signed certificate that includes all mirror registry hostnames in the Subject Alternative Name (SAN) prior to the installation.
+
+. Create the `openssl.cnf` file.
++
+[source,bash,subs="attributes+"]
+----
+$ vi openssl.cnf
+
+[req]
+distinguished_name = req_distinguished_name
+req_extensions = v3_req
+prompt = no
+
+[req_distinguished_name]
+C = US
+ST = VA
+L = New York
+O = Quay
+OU = Division
+CN = {ocp_mirror_registry_server}
+
+[v3_req]
+basicConstraints = CA:TRUE
+keyUsage = nonRepudiation, digitalSignature, keyEncipherment
+subjectAltName = @alt_names
+
+[alt_names]
+DNS.1 = {ocp_mirror_registry_server}
+DNS.2 = {ocp_mirror_registry_node1}
+DNS.3 = {ocp_mirror_registry_node2}
+----
+
+. Generate a new private key (`ssl.key`) and a self-signed certificate (`ssl.crt`) valid for 3650 days (10 years), utilizing the SAN configuration we just created.
++
+[source,bash]
+----
+$ openssl req -x509 -nodes -days 3650 -newkey rsa:2048 \
+  -keyout ssl.key \
+  -out ssl.crt \
+  -config openssl.cnf \
+  -extensions v3_req
+----
+
+. Copy `ssl.crt` and `ssl.key` to the second mirror registry server, and `ssl.crt` to the bastion server.
++
+[source,bash,subs="attributes+"]
+----
+$ scp ssl.crt ssl.key {ocp_mirror_registry_node2}:~/
+$ scp ssl.crt {ocp_bastion_host}:~/
+----
+
+. Update the CA trust store of both mirror registry and bastion servers with this CA certificate.
++
+[source,bash]
+----
+$ sudo cp ssl.crt /etc/pki/ca-trust/source/anchors/
+
+$ sudo update-ca-trust extract
+----
+
+=== Setup the Mirror Registry
+. Download the following resources from the https://console.redhat.com/openshift/downloads[Red Hat Hybrid Cloud Console] onto the mirror registry server.
++
+* OpenShift Client (oc) mirror plugin
+* Mirror Registry for Red Hat OpenShift
+
+. Install the `oc mirror` plugin.
++
+[source,bash,subs="attributes+"]
+----
+$ tar -xvzf oc-mirror.tar.gz
+$ sudo cp oc-mirror /usr/local/bin
+$ sudo chmod +x /usr/local/bin/oc-mirror
+
+$ oc-mirror version
+Client Version: version.Info{Major:"", Minor:"", GitVersion:"{ocp_version}.0-202510071551.p2.g0c70491.assembly.stream.el9-0c70491", GitCommit:"0c70491887c3c68191844a8ec80f2bde7b255723", GitTreeState:"clean", BuildDate:"2025-10-07T16:11:31Z", GoVersion:"go1.22.12 (Red Hat 1.22.12-3.el8_10) X:strictfipsruntime", Compiler:"gc", Platform:"linux/amd64"}
+----
+
+. Open the firewall for port `{ocp_mirror_registry_port}` to ensure that the mirror registry is reachable outside of the mirror registry server.
++
+[source,bash,subs="attributes+"]
+----
+$ sudo firewall-cmd --add-port={ocp_mirror_registry_port}/tcp --permanent
+$ sudo firewall-cmd --reload
+----
+
+. Install the mirror registry.
++
+IMPORTANT: It is recommended to install the mirror registry on a dedicated partition or disk that is large enough (300GB or more) to store all OpenShift images and metadata.
++
+[source,bash]
+----
+$ tar -xvzf mirror-registry.tar.gz
+image-archive.tar
+execution-environment.tar
+mirror-registry
+----
++
+[source,bash,subs="attributes+"]
+----
+$ ./mirror-registry install \
+  --quayHostname {ocp_mirror_registry_server}:{ocp_mirror_registry_port} \
+  --quayRoot {ocp_mirror_registry_dir} \
+  --initUser admin \
+  --initPassword password \
+  --sslCert ~/ssl.crt \
+  --sslKey ~/ssl.key
+
+...
+INFO[202X-01-01 00:00:00] Quay installed successfully, config data is stored in {ocp_mirror_registry_dir}
+INFO[202X-01-01 00:00:00] Quay is available at https://{ocp_mirror_registry_server}:{ocp_mirror_registry_port} with credentials (admin, password)
+----
++
+NOTE: Replace `password` with a strong password, and point `--sslCert` / `--sslKey` at the files generated above. Use the same hostname, certificate, key and credentials on both mirror registry servers.
+
+. Encode the mirror registry credentials in `base64` format, following the `admin:password` convention.
++
+[source,bash]
+----
+$ echo -n admin:password | base64 -w0
+YWRtaW46cGFzc3dvcmQ=
+----
+
+. Configure `~/.docker/config.json` to include credentials for the mirror registry.
++
+[source,bash,subs="attributes+"]
+----
+$ mkdir ~/.docker
+
+$ vi ~/.docker/config.json
+{
+  "auths": {
+    "{ocp_mirror_registry_server}:{ocp_mirror_registry_port}": {
+      "auth": "YWRtaW46cGFzc3dvcmQ="
+    }
+  }
+}
+----
+
+. Verify the login credentials, it should show that you are already authenticated.
++
+[source,bash,subs="attributes+"]
+----
+$ podman login {ocp_mirror_registry_server}:{ocp_mirror_registry_port}
+
+Authenticating with existing credentials for {ocp_mirror_registry_server}:{ocp_mirror_registry_port}
+Existing credentials are valid. Already logged in to {ocp_mirror_registry_server}:{ocp_mirror_registry_port}
+----
+
+=== Setup the Second Mirror Registry Node
+Each mirror registry instance stores its own images and does not replicate to the other. Both nodes must be installed and populated with the same images, so that the backup node behind the VIP can serve the cluster.
+
+. On the second mirror registry server (`{ocp_mirror_registry_node2}`), repeat the steps in *Setup the Mirror Registry*, using the same `--quayHostname`, certificate, key and credentials.
+
+. Verify that both mirror registry nodes are healthy.
++
+[source,bash,subs="attributes+"]
+----
+$ curl -sk https://{ocp_mirror_registry_node1}:{ocp_mirror_registry_port}/health/instance
+$ curl -sk https://{ocp_mirror_registry_node2}:{ocp_mirror_registry_port}/health/instance
+----
+
+. When mirroring images, upload the images to both nodes. Refer to the *Mirroring Images* section.

@@ -1,0 +1,103 @@
+== Mirror Registry in Disconnected Environment
+
+=== About the Mirror Registry
+The mirror registry for Red Hat OpenShift is a small and streamlined container registry that you can use as
+a target for mirroring the required container images of OpenShift Container Platform for disconnected
+installations.
+
+=== Setup the Mirror Registry
+. Download the following resources from the https://console.redhat.com/openshift/downloads[Red Hat Hybrid Cloud Console] onto the mirror registry server.
++
+* OpenShift Client (oc) mirror plugin
+* Mirror Registry for Red Hat OpenShift
+
+. Install the `oc mirror` plugin.
++
+[source,bash,subs="attributes+"]
+----
+$ tar -xvzf oc-mirror.tar.gz
+$ sudo cp oc-mirror /usr/local/bin
+$ sudo chmod +x /usr/local/bin/oc-mirror
+
+$ oc-mirror version
+Client Version: version.Info{Major:"", Minor:"", GitVersion:"{ocp_version}.0-202510071551.p2.g0c70491.assembly.stream.el9-0c70491", GitCommit:"0c70491887c3c68191844a8ec80f2bde7b255723", GitTreeState:"clean", BuildDate:"2025-10-07T16:11:31Z", GoVersion:"go1.22.12 (Red Hat 1.22.12-3.el8_10) X:strictfipsruntime", Compiler:"gc", Platform:"linux/amd64"}
+----
+
+. Open the firewall for port `{ocp_mirror_registry_port}` to ensure that the mirror registry is reachable outside of the mirror registry server.
++
+[source,bash,subs="attributes+"]
+----
+$ sudo firewall-cmd --add-port={ocp_mirror_registry_port}/tcp --permanent
+$ sudo firewall-cmd --reload
+----
+
+. Install the mirror registry.
++
+IMPORTANT: It is recommended to install the mirror registry on a dedicated partition or disk that is large enough (300GB or more) to store all OpenShift images and metadata.
++
+[source,bash]
+----
+$ tar -xvzf mirror-registry.tar.gz
+image-archive.tar
+execution-environment.tar
+mirror-registry
+----
++
+[source,bash,subs="attributes+"]
+----
+$ ./mirror-registry install \
+  --quayHostname {ocp_mirror_registry_server}:{ocp_mirror_registry_port} \
+  --quayRoot {ocp_mirror_registry_dir} \
+  --initUser admin \
+  --initPassword password
+
+...
+INFO[202X-01-01 00:00:00] Quay installed successfully, config data is stored in {ocp_mirror_registry_dir}
+INFO[202X-01-01 00:00:00] Quay is available at https://{ocp_mirror_registry_server}:{ocp_mirror_registry_port} with credentials (admin, password)
+----
++
+NOTE: Replace `password` with a strong password. Use the same credentials in the `base64` and `config.json` steps below.
+
+. Upon successful installation of the mirror registry, a self-signed root CA is generated in `quayRoot` directory. Update the CA trust store of both mirror registry and bastion servers with this CA certificate.
++
+[source,bash,subs="attributes+"]
+----
+$ sudo cp {ocp_mirror_registry_dir}/quay-rootCA/rootCA.pem \
+  /etc/pki/ca-trust/source/anchors/mirror-registry-CA.pem
+
+$ sudo update-ca-trust
+----
+
+. Encode the mirror registry credentials in `base64` format, following the `admin:password` convention.
++
+[source,bash]
+----
+$ echo -n admin:password | base64 -w0
+YWRtaW46cGFzc3dvcmQ=
+----
+
+. Configure `~/.docker/config.json` to include credentials for the mirror registry.
++
+[source,bash,subs="attributes+"]
+----
+$ mkdir ~/.docker
+
+$ vi ~/.docker/config.json
+{
+  "auths": {
+    "{ocp_mirror_registry_server}:{ocp_mirror_registry_port}": {
+      "auth": "YWRtaW46cGFzc3dvcmQ="
+    }
+  }
+}
+----
+
+. Verify the login credentials, it should show that you are already authenticated.
++
+[source,bash,subs="attributes+"]
+----
+$ podman login {ocp_mirror_registry_server}:{ocp_mirror_registry_port}
+
+Authenticating with existing credentials for {ocp_mirror_registry_server}:{ocp_mirror_registry_port}
+Existing credentials are valid. Already logged in to {ocp_mirror_registry_server}:{ocp_mirror_registry_port}
+----

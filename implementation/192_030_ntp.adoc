@@ -1,0 +1,36 @@
+== NTP
+By default, OpenShift clusters are configured to use public Network Time Protocol (NTP) servers. In a disconnected environment, however, this is not possible because there is no internet access.
+
+Therefore, a local NTP server must be available within the network to provide a time source for the cluster.
+
+NOTE: Apply the steps below on the bastion, mirror registry and load balancer servers. Replace `<NTP-IPAddr>` with your NTP server. The cluster nodes get the same NTP source from `additionalNTPSources` in `agent-config.yaml` (Agent-Based Installer), or from a chrony MachineConfig after installation (User-Provisioned Infrastructure).
+
+. To configure this, update the `/etc/chrony.conf` file to point to your local NTP source.
++
+[source,bash]
+----
+$ sudo vi /etc/chrony.conf
+
+...
+# pool 2.rhel.pool.org iburst
+server <NTP-IPAddr>
+----
+
+. Restart the `chronyd` service.
++
+[source,bash]
+----
+$ sudo systemctl restart chronyd
+----
+
+. Verify that the NTP source is reachable and working.
++
+[source,bash]
+----
+$ chronyc sources
+MS Name/IP address         Stratum Poll Reach LastRx Last sample
+===============================================================================
+^* <NTP-IPAddr>                    3   6     3     1    +33ms[  +33ms] +/-   38ms
+----
++
+A `^*` marker indicates the source is selected and synchronised. A `^?` marker means the source is unreachable.

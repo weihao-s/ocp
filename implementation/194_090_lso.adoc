@@ -1,0 +1,67 @@
+== Local Storage Operator (LSO)
+The Local Storage Operator discovers unused disks on the nodes and exposes them through a `LocalVolumeSet`. OpenShift Data Foundation uses that `LocalVolumeSet` when the storage cluster is created from local devices.
+
+=== Installing the Local Storage Operator
+. In the OpenShift Container Platform web console, navigate to **Ecosystem** → **Software Catalog**.
+. Search for and select **Local Storage**, then click **Install**.
+. Set the **Installation Mode** to **A specific namespace on the cluster**.
+. Ensure the **Installed Namespace** is set to `openshift-local-storage`. If the namespace does not exist, it will be created during installation.
+. Ensure the **Update Channel** is set to **stable** and the **Approval Strategy** is set to **Automatic**.
+. Click **Install**.
+. Verify the installation by navigating to the **Ecosystem** → **Installed Operators** page.
+. Ensure that **Local Storage** is listed in the `openshift-local-storage` namespace with a status of **Succeeded**.
+
+=== Creating the LocalVolumeSet
+The `LocalVolumeSet` claims unused whole disks and creates the `local-sc` StorageClass. Leave the operating system disk out. Disks that already have partitions are not claimed.
+
+. Label the nodes that provide local disks for storage. OpenShift Data Foundation uses the same label to select its storage nodes.
++
+[source,bash]
+----
+$ oc label node <storage-node-name> cluster.ocs.openshift.io/openshift-storage=""
+----
+
+. Create the `LocalVolumeSet`. The `nodeSelector` limits disk discovery to the labelled storage nodes, and the toleration lets it run on infra nodes.
++
+[source,yaml]
+----
+$ vi localvolumeset.yaml
+
+apiVersion: local.storage.openshift.io/v1alpha1
+kind: LocalVolumeSet
+metadata:
+  name: local-disks
+  namespace: openshift-local-storage
+spec:
+  nodeSelector:
+    nodeSelectorTerms:
+    - matchExpressions:
+      - key: cluster.ocs.openshift.io/openshift-storage
+        operator: Exists
+  tolerations:
+  - key: node-role.kubernetes.io/infra
+    operator: Exists
+    effect: NoSchedule
+  storageClassName: local-sc
+  volumeMode: Block
+  deviceInclusionSpec:
+    deviceTypes:
+    - disk
+    minSize: 1Gi
+----
++
+[source,bash]
+----
+$ oc apply -f localvolumeset.yaml
+localvolumeset.local.storage.openshift.io/local-disks created
+----
+
+. Confirm the StorageClass and the local persistent volumes.
++
+[source,bash]
+----
+$ oc get localvolumeset -n openshift-local-storage
+$ oc get pods -n openshift-local-storage
+$ oc get sc local-sc
+$ oc get pv
+----

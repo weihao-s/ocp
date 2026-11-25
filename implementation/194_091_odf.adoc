@@ -1,0 +1,35 @@
+== OpenShift Data Foundation (ODF)
+Install the Local Storage Operator before this procedure. If `local-sc` already exists, select that existing StorageClass in the wizard. Otherwise the wizard creates a new `LocalVolumeSet`.
+
+=== Installing the OpenShift Data Foundation Operator
+. In the OpenShift Container Platform web console, navigate to **Ecosystem** → **Software Catalog**.
+. Search for and select **OpenShift Data Foundation**, then click **Install**.
+. Set the **Installation Mode** to **A specific namespace on the cluster**.
+. Ensure the **Installed Namespace** is set to `openshift-storage`. If the namespace does not exist, it will be created during installation.
+. Ensure the **Update Channel** is set to **{odf_channel}** and the **Approval Strategy** is set to **Automatic**.
+. Ensure the **Console plugin** is set to **Enable**.
+. Click **Install**.
+. Verify the installation by navigating to the **Ecosystem** → **Installed Operators** page.
+. Ensure that **OpenShift Data Foundation** is listed in the `openshift-storage` namespace with a status of **Succeeded**.
+
+=== Creating the Storage Cluster
+. On the left window, click on **Storage** > **Storage cluster**.
+. Click on **"Configure Data Foundation"**.
+. Click on **"Create Storage Cluster"**.
+. Select **"Use an existing StorageClass"**, choose the `local-sc` StorageClass created by the Local Storage Operator, and press **Next**.
+. Check the options **"Use Ceph RBD as the default StorageClass"** and **"Set default StorageClass for virtualization"** and press **Next**.
+. ODF will specify the raw capacity and nodes that will be configured for the **StorageCluster**. Press **Next**.
+. For **Encryption** and **Network**, leave the checkboxes unticked. Press **Next**.
+. Review the **StorageCluster** details and verify all the details. Once good, press **"Create storage system"**.
+
+. Verify that the `StorageCluster` is ready and the ODF StorageClasses are created.
++
+[source,bash]
+----
+$ oc get storagecluster -n openshift-storage
+NAME                 AGE   PHASE   EXTERNAL   CREATED AT   VERSION
+ocs-storagecluster   10m   Ready              ...          4.x.x
+
+$ oc get sc
+$ oc get pods -n openshift-storage
+----

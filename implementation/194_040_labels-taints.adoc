@@ -1,0 +1,66 @@
+== Taints & Tolerations
+Labeling and tainting ensure that workloads run only on their specified nodes.
+
+NOTE: This section applies when the cluster has dedicated infra or hub nodes. Infra nodes run platform workloads (ingress, monitoring, logging, registry). Hub nodes run Advanced Cluster Management and Advanced Cluster Security. Skip the hub steps if ACM and ACS are not installed, and skip this section for a compact cluster without dedicated nodes.
+
+=== Infra Nodes
+. Label each infra node.
++
+[source,bash]
+----
+# Labeling the node
+$ oc label node <infra-node-name> node-role.kubernetes.io/infra=
+----
+
+. Taint each infra node, so that only workloads that tolerate the taint are scheduled on it.
++
+[source,bash]
+----
+# Tainting the node with NoSchedule
+$ oc adm taint node <infra-node-name> node-role.kubernetes.io/infra:NoSchedule
+----
+
+=== Hub Nodes
+. Label each hub node.
++
+[source,bash]
+----
+$ oc label node <hub-node-name> node-role.kubernetes.io/hub=
+----
+
+. Taint each hub node.
++
+[source,bash]
+----
+$ oc adm taint node <hub-node-name> node-role.kubernetes.io/hub:NoSchedule
+----
+
+=== Verifying Labels and Taints
+. Verify the node roles and taints.
++
+[source,bash]
+----
+$ oc get nodes -l node-role.kubernetes.io/infra
+$ oc get nodes -l node-role.kubernetes.io/hub
+$ oc describe nodes | grep -E "^Name:|^Taints:"
+----
+
+=== Moving Ingress Workload to Infra Nodes
+. Patch the `IngressController` with infra tolerations to relocate the ingress pods to the infra nodes.
++
+[source,bash]
+----
+$ oc patch ingresscontroller.operator default --type=merge -n openshift-ingress-operator \
+  -p '{"spec": {"nodePlacement":{"nodeSelector":{"matchLabels":{"node-role.kubernetes.io/infra": ""}},"tolerations": [{"effect":"NoSchedule","key": "node-role.kubernetes.io/infra","operator":"Exists"}]}}}'
+----
+
+. Verify that the ingress pods are now running on the infra nodes.
++
+[source,bash,subs="attributes+"]
+----
+$ oc get pods -n openshift-ingress -o wide
+
+NAME                                    READY   STATUS    RESTARTS   AGE   NODE
+router-default-7db74d7d94-xxxxx         1/1     Running   0          5m    infra1.{ocp_name}.{ocp_domain}
+router-default-7db74d7d94-xxxxx         1/1     Running   0          5m    infra2.{ocp_name}.{ocp_domain}
+----

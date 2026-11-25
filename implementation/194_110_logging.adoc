@@ -1,0 +1,336 @@
+== Logging
+Loki is a horizontally scalable, highly available, multi-tenant log aggregation system and is the recommended default logging stack for OCP versions 4.10 onwards.
+
+=== Installing the Loki Operator
+// image::../images/003-logging-operator.png[003-logging-operator.png,80%,80%]
+. In the OpenShift Container Platform web console, navigate to **Ecosystem** → **Software Catalog**.
+. Search for and select **Loki Operator**, then click **Install**.
+. Set the **Installation Mode** to **All namespaces on the cluster**.
+. Ensure the **Installed Namespace** is set to `openshift-operators-redhat`. If the namespace does not exist, it will be created during installation.
+. Ensure the **Update Channel** is set to **{logging_channel}** and the **Approval Strategy** is set to **Automatic**.
+. Make sure you selected the **Loki Operator** provided by **Red Hat**, not the Community version.
+. Select **Enable Operator recommended cluster monitoring on this Namespace**. This applies the `openshift.io/cluster-monitoring: "true"` label required for metric scraping.
+. Click **Install**.
+. Verify the installation by navigating to the **Ecosystem** → **Installed Operators** page.
+. Ensure that **Loki Operator** is listed in the `openshift-operators-redhat` namespace with a status of **Succeeded**.
+
+=== Installing the Red Hat OpenShift Logging Operator
+. In the OpenShift Container Platform web console, navigate to **Ecosystem** → **Software Catalog**.
+. Search for and select **Red Hat OpenShift Logging**, then click **Install**.
+. Keep the default **Installation Mode**.
+. Ensure the **Installed Namespace** is set to `openshift-logging`. If the namespace does not exist, it will be created during installation.
+. Ensure the **Update Channel** is set to **{logging_channel}** and the **Approval Strategy** is set to **Automatic**.
+. Select **Enable Operator recommended cluster monitoring on this Namespace**. This applies the `openshift.io/cluster-monitoring: "true"` label required for metric scraping.
+. Click **Install**.
+. Verify the installation by navigating to the **Ecosystem** → **Installed Operators** page.
+. Ensure that **Red Hat OpenShift Logging** is listed in the `openshift-logging` namespace with a status of **Succeeded**.
+
+=== Setting up LokiStack
+IMPORTANT: To configure LokiStack, you must provide an object storage solution to serve as the backend for log data.
+
+NOTE: This procedure uses an ODF Ceph Object Gateway (RGW) bucket, so OpenShift Data Foundation with the `ocs-storagecluster-ceph-rgw` StorageClass must be deployed first.
+
+. Create the `ObjectBucketClaim` CR.
++
+[source,yaml]
+----
+$ vi loki-objectbucketclaim.yaml
+
+apiVersion: objectbucket.io/v1alpha1
+kind: ObjectBucketClaim
+metadata:
+  name: loki-s3
+  namespace: openshift-logging
+spec:
+  generateBucketName: loki-s3
+  storageClassName: ocs-storagecluster-ceph-rgw
+----
++
+[source,bash]
+----
+$ oc apply -f loki-objectbucketclaim.yaml
+objectbucketclaim.objectbucket.io/loki-s3 created
+----
+
+. Wait until the `ObjectBucketClaim` is `Bound`, then read the bucket name and credentials. The bucket name is in the `loki-s3` ConfigMap and the keys are in the `loki-s3` Secret.
++
+[source,bash]
+----
+$ oc get obc loki-s3 -n openshift-logging
+
+$ oc get configmap loki-s3 -n openshift-logging -o jsonpath='{.data.BUCKET_NAME}{"\n"}'
+$ oc get secret loki-s3 -n openshift-logging -o jsonpath='{.data.AWS_ACCESS_KEY_ID}' | base64 -d; echo
+$ oc get secret loki-s3 -n openshift-logging -o jsonpath='{.data.AWS_SECRET_ACCESS_KEY}' | base64 -d; echo
+----
+
+. Create a `Secret` containing the credentials for the object bucket. Replace `<ACCESS_KEY_ID>`, `<ACCESS_KEY_SECRET>` and `<BUCKET_NAME>` with the values from the previous step.
++
+[source,yaml]
+----
+$ vi loki-s3-secret.yaml
+
+apiVersion: v1
+kind: Secret
+metadata:
+  name: loki-s3-secret
+  namespace: openshift-logging
+stringData:
+  access_key_id: <ACCESS_KEY_ID>
+  access_key_secret: <ACCESS_KEY_SECRET>
+  bucketnames: <BUCKET_NAME>
+  endpoint: https://rook-ceph-rgw-ocs-storagecluster-cephobjectstore.openshift-storage.svc:443
+----
++
+[source,bash]
+----
+$ oc apply -f loki-s3-secret.yaml
+secret/loki-s3-secret created
+----
+
+. Create the `LokiStack` CR.
++
+[source,yaml]
+----
+$ vi lokistack-cr.yaml
+
+apiVersion: loki.grafana.com/v1
+kind: LokiStack
+metadata:
+  name: lokistack
+  namespace: openshift-logging
+spec:
+  limits:
+    global: 
+      retention:  
+        days: 30
+  managementState: Managed
+  size: 1x.small
+  storage:
+    schemas:
+      - effectiveDate: '2024-01-01'
+        version: v13
+    secret:
+      name: loki-s3-secret
+      type: s3
+    tls:
+      caName: openshift-service-ca.crt
+      key: service-ca.crt
+  storageClassName: ocs-storagecluster-ceph-rbd
+  tenants:
+    mode: openshift-logging
+  template:
+    compactor:
+      nodeSelector:
+        node-role.kubernetes.io/infra: ""
+      tolerations:
+      - effect: NoSchedule
+        key: node-role.kubernetes.io/infra
+        operator: Exists
+    distributor:
+      nodeSelector:
+        node-role.kubernetes.io/infra: ""
+      tolerations:
+      - effect: NoSchedule
+        key: node-role.kubernetes.io/infra
+        operator: Exists
+    gateway:
+      nodeSelector:
+        node-role.kubernetes.io/infra: ""
+      tolerations:
+      - effect: NoSchedule
+        key: node-role.kubernetes.io/infra
+        operator: Exists
+    indexGateway:
+      nodeSelector:
+        node-role.kubernetes.io/infra: ""
+      tolerations:
+      - effect: NoSchedule
+        key: node-role.kubernetes.io/infra
+        operator: Exists
+    ingester:
+      nodeSelector:
+        node-role.kubernetes.io/infra: ""
+      tolerations:
+      - effect: NoSchedule
+        key: node-role.kubernetes.io/infra
+        operator: Exists
+    querier:
+      nodeSelector:
+        node-role.kubernetes.io/infra: ""
+      tolerations:
+      - effect: NoSchedule
+        key: node-role.kubernetes.io/infra
+        operator: Exists
+    queryFrontend:
+      nodeSelector:
+        node-role.kubernetes.io/infra: ""
+      tolerations:
+      - effect: NoSchedule
+        key: node-role.kubernetes.io/infra
+        operator: Exists
+    ruler:
+      nodeSelector:
+        node-role.kubernetes.io/infra: ""
+      tolerations:
+      - effect: NoSchedule
+        key: node-role.kubernetes.io/infra
+        operator: Exists    
+----
++
+[source,bash]
+----
+$ oc apply -f lokistack-cr.yaml
+lokistack.loki.grafana.com/lokistack created
+----
+
+. Verify that the `LokiStack` is ready and its pods are running.
++
+[source,bash]
+----
+$ oc get lokistack lokistack -n openshift-logging
+$ oc get pods -n openshift-logging -o wide | grep lokistack
+----
+
+=== Setting up OpenShift Logging
+
+. Create a new `ServiceAccount` named collector, and assign it with the necessary permissions.
++
+[source,bash]
+----
+# Create ServiceAccount for the collector
+$ oc create sa collector -n openshift-logging
+serviceaccount/collector created
+
+# Add necessary permissions to the collector ServiceAccount
+$ oc adm policy add-cluster-role-to-user logging-collector-logs-writer -z collector -n openshift-logging
+clusterrole.rbac.authorization.k8s.io/logging-collector-logs-writer added: "collector"
+
+$ oc adm policy add-cluster-role-to-user collect-application-logs -z collector -n openshift-logging
+clusterrole.rbac.authorization.k8s.io/collect-application-logs added: "collector"
+
+$ oc adm policy add-cluster-role-to-user collect-audit-logs -z collector -n openshift-logging
+clusterrole.rbac.authorization.k8s.io/collect-audit-logs added: "collector"
+
+$ oc adm policy add-cluster-role-to-user collect-infrastructure-logs -z collector -n openshift-logging
+clusterrole.rbac.authorization.k8s.io/collect-infrastructure-logs added: "collector"
+----
+
+. Configure the Red Hat Openshift Logging Operator through the `ClusterLogForwarder` CR.
++
+[source,yaml]
+----
+$ vi clusterlogforwarder-cr.yaml
+
+apiVersion: observability.openshift.io/v1
+kind: ClusterLogForwarder
+metadata:
+  name: collector
+  namespace: openshift-logging
+spec:
+  collector:
+    resources:
+      limits:
+        cpu: "1"
+        memory: 2Gi
+      requests:
+        cpu: 500m
+        memory: 1Gi
+  managementState: Managed
+  outputs:
+  - lokiStack:
+      authentication:
+        token:
+          from: serviceAccount
+      target:
+        name: lokistack
+        namespace: openshift-logging
+    name: default-lokistack
+    type: lokiStack
+    tls:
+      ca:
+        configMapName: openshift-service-ca.crt
+        key: service-ca.crt
+  pipelines:
+  - inputRefs:
+    - audit
+    - application
+    - infrastructure
+    name: default-logstore
+    outputRefs:    
+    - default-lokistack
+  serviceAccount:
+    name: collector
+----
++
+[source,bash]
+----
+$ oc apply -f clusterlogforwarder-cr.yaml
+clusterlogforwarder.observability.openshift.io/collector created
+----
+
+. Verify that the `ClusterLogForwarder` is ready and a collector pod is running on each node.
++
+[source,bash]
+----
+$ oc get clusterlogforwarder collector -n openshift-logging
+$ oc get pods -n openshift-logging -o wide | grep collector
+----
+
+. Install the Cluster Observability Operator, which provides the `UIPlugin` CR used in the next step.
+.. In the OpenShift Container Platform web console, navigate to **Ecosystem** → **Software Catalog**.
+.. Search for and select **Cluster Observability Operator**, then click **Install**.
+.. Set the **Installation Mode** to **All namespaces on the cluster**.
+.. Keep the default **Installed Namespace**.
+.. Ensure the **Update Channel** is set to **stable** and the **Approval Strategy** is set to **Automatic**.
+.. Click **Install**.
+.. Verify the installation by navigating to the **Ecosystem** → **Installed Operators** page.
+.. Ensure that **Cluster Observability Operator** is listed with a status of **Succeeded**.
+
+. Create the `UIPlugin` CR to enable the dashboard.
++
+[source,yaml]
+----
+$ vi uiplugin.yaml
+
+apiVersion: observability.openshift.io/v1alpha1
+kind: UIPlugin
+metadata:
+  name: logging
+spec:
+  type: Logging
+  logging:
+    lokiStack:
+      name: lokistack  
+----
++
+[source,bash]
+----
+$ oc apply -f uiplugin.yaml
+uiplugin.observability.openshift.io/logging created
+----
+
+. Create the `LogFileMetricExporter` CR for metrics to be generated from the logs to show datapoints on the dashboard.
++
+[source,yaml]
+----
+$ vi logfilemetricexporter.yaml
+
+apiVersion: logging.openshift.io/v1alpha1
+kind: LogFileMetricExporter
+metadata:
+  name: instance
+  namespace: openshift-logging
+spec:
+  resources:
+    limits:
+      cpu: 400m
+    requests:
+      cpu: 200m
+      memory: 256Mi  
+----
++
+[source,bash]
+----
+$ oc apply -f logfilemetricexporter.yaml
+logfilemetricexporter.logging.openshift.io/instance created
+----

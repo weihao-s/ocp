@@ -1,0 +1,7 @@
+== HyperShift Installation
+
+NOTE: Hosted control planes require Advanced Cluster Management (ACM). Complete the ACM section in Post-Installation first.
+
+include::195_010_hosted-control-planes.adoc[leveloffset=+1]
+
+include::195_020_hosted-cluster-post-installation.adoc[leveloffset=+1]

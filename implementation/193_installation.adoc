@@ -1,0 +1,9 @@
+// Picks the installation method set by :install_method: in 000_vars.adoc.
+// Each method file starts with its own "== Installation" heading.
+ifeval::["{install_method}" == "abi"]
+include::193_installation-abi.adoc[leveloffset=+0]
+endif::[]
+
+ifeval::["{install_method}" == "upi"]
+include::193_installation-upi.adoc[leveloffset=+0]
+endif::[]

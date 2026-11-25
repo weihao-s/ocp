@@ -1,0 +1,371 @@
+== Installation
+
+=== About Red Hat Enterprise Linux CoreOS (RHCOS)
+Red Hat Enterprise Linux CoreOS (RHCOS) represents the next generation of single-purpose container operating system technology by providing the quality standards of Red Hat Enterprise Linux (RHEL) with automated, remote upgrade features.
+
+RHCOS is supported only as a component of OpenShift Container Platform {ocp_version} for all OpenShift Container Platform machines, and is the only supported operating system for OpenShift Container Platform control plane, or master, machines.
+
+=== Installing Red Hat OpenShift using the Agent-Based Installer (ABI)
+To install OpenShift Container Platform on infrastructure that you provisioned, generate the Agent ISO, boot the cluster nodes, and complete the installation.
+
+==== Creating the Install Config File
+The Install config file `(install-config.yaml)` file is the primary configuration source for your OpenShift cluster.
+
+Within this file, you define all the cluster parameters required for the deployment, which is then used to generate the Kubernetes manifests and Ignition configuration files necessary for the cluster installation.
+
+. Navigate into the `install` directory.
++
+[source,bash,subs="attributes+"]
+----
+$ cd ~/ocp-{ocp_name}-installation/install
+----
+
+. Create the `install-config.yaml` file, and modify the configurations accordingly.
++
+[source,yaml,subs="attributes+"]
+----
+$ vi install-config.yaml
+
+apiVersion: v1
+baseDomain: {ocp_domain}
+compute:
+- architecture: amd64
+  hyperthreading: Enabled
+  name: worker
+  replicas: 0
+controlPlane:
+  architecture: amd64
+  hyperthreading: Enabled
+  name: master
+  replicas: 3
+metadata:
+  name: {ocp_name}
+networking:
+  clusterNetwork:
+  - cidr: 10.128.0.0/16
+    hostPrefix: 23
+  machineNetwork:
+  - cidr: {ocp_machine_network}
+  networkType: OVNKubernetes
+  serviceNetwork:
+  - 172.30.0.0/16
+fips: false
+platform:
+  none: {}
+pullSecret: '{"auths":{"{ocp_mirror_registry_server}:{ocp_mirror_registry_port}":{"auth":"YWRtaW46cGFzc3dvcmQ="}}}'
+sshKey: 'ssh-ed25519 AAAAC3NzaC1lZ....'
+additionalTrustBundle: |
+  -----BEGIN CERTIFICATE-----
+   <mirror-registry-cert>
+  -----END CERTIFICATE-----
+imageContentSources:
+  - mirrors:
+    - {ocp_mirror_registry_server}:{ocp_mirror_registry_port}/openshift/release-images
+    source: quay.io/openshift-release-dev/ocp-release
+  - mirrors:
+    - {ocp_mirror_registry_server}:{ocp_mirror_registry_port}/openshift/release
+    source: quay.io/openshift-release-dev/ocp-v4.0-art-dev
+----
++
+NOTE: Replace `pullSecret` with the base64-encoded mirror registry credentials, `sshKey` with the public key from the SSH Connectivity section, and `<mirror-registry-cert>` with the mirror registry CA certificate.
+
+==== Creating the Agent Configuration file
+The Agent config file `(agent-config.yaml)` file is populated with the node network details (e.g. MAC address, NIC interfaces). It ensures that the installer can properly identify each physical or virtual node and apply static networking rules during the initial boot phase.
+
+. Create the `agent-config.yaml` file, and modify the configurations accordingly.
++
+[source,yaml,subs="attributes+"]
+----
+$ vi agent-config.yaml
+
+apiVersion: v1alpha1
+kind: AgentConfig
+metadata:
+  name: {ocp_name}
+rendezvousIP: {ocp_node1_ip}
+additionalNTPSources:
+  - {ocp_ntp_server}
+hosts:
+  - hostname: node1.{ocp_name}.{ocp_domain}
+    role: master
+    rootDeviceHints:
+      wwn: "0x60...."
+    interfaces:
+      - name: ens1f0np0
+        macAddress: "xx:xx:xx:xx:xx:xx"
+      - name: ens1f1np1
+        macAddress: "xx:xx:xx:xx:xx:xx"
+    networkConfig:
+      interfaces:
+        - name: ens1f0np0
+          type: ethernet
+          state: up
+          ipv4:
+            enabled: false
+          ipv6:
+            enabled: false
+        - name: ens1f1np1
+          type: ethernet
+          state: up
+          ipv4:
+            enabled: false
+          ipv6:
+            enabled: false
+        - name: bond0
+          type: bond
+          state: up
+          link-aggregation:
+            mode: 802.3ad
+            options:
+              miimon: "100"
+              lacp_rate: "fast"
+            port:
+              - ens1f0np0
+              - ens1f1np1
+          ipv4:
+            enabled: true
+            address:
+              - ip: {ocp_node1_ip}
+                prefix-length: {ocp_machine_network_prefix}
+            dhcp: false
+          ipv6:
+            enabled: false
+            dhcp: false
+      dns-resolver:
+        config:
+          server:
+            - {ocp_dns_server}
+      routes:
+        config:
+          - destination: 0.0.0.0/0
+            next-hop-address: {ocp_gateway}
+            next-hop-interface: bond0
+            table-id: 254
+  - hostname: node2.{ocp_name}.{ocp_domain}
+    role: master
+    rootDeviceHints:
+      wwn: "0x60...."
+    interfaces:
+      - name: ens1f0np0
+        macAddress: "xx:xx:xx:xx:xx:xx"
+      - name: ens1f1np1
+        macAddress: "xx:xx:xx:xx:xx:xx"
+    networkConfig:
+      interfaces:
+        - name: ens1f0np0
+          type: ethernet
+          state: up
+          ipv4:
+            enabled: false
+          ipv6:
+            enabled: false
+        - name: ens1f1np1
+          type: ethernet
+          state: up
+          ipv4:
+            enabled: false
+          ipv6:
+            enabled: false
+        - name: bond0
+          type: bond
+          state: up
+          link-aggregation:
+            mode: 802.3ad
+            options:
+              miimon: "100"
+              lacp_rate: "fast"
+            port:
+              - ens1f0np0
+              - ens1f1np1
+          ipv4:
+            enabled: true
+            address:
+              - ip: {ocp_node2_ip}
+                prefix-length: {ocp_machine_network_prefix}
+            dhcp: false
+          ipv6:
+            enabled: false
+            dhcp: false
+      dns-resolver:
+        config:
+          server:
+            - {ocp_dns_server}
+      routes:
+        config:
+          - destination: 0.0.0.0/0
+            next-hop-address: {ocp_gateway}
+            next-hop-interface: bond0
+            table-id: 254
+  - hostname: node3.{ocp_name}.{ocp_domain}
+    role: master
+    rootDeviceHints:
+      wwn: "0x60...."
+    interfaces:
+      - name: ens1f0np0
+        macAddress: "xx:xx:xx:xx:xx:xx"
+      - name: ens1f1np1
+        macAddress: "xx:xx:xx:xx:xx:xx"
+    networkConfig:
+      interfaces:
+        - name: ens1f0np0
+          type: ethernet
+          state: up
+          ipv4:
+            enabled: false
+          ipv6:
+            enabled: false
+        - name: ens1f1np1
+          type: ethernet
+          state: up
+          ipv4:
+            enabled: false
+          ipv6:
+            enabled: false
+        - name: bond0
+          type: bond
+          state: up
+          link-aggregation:
+            mode: 802.3ad
+            options:
+              miimon: "100"
+              lacp_rate: "fast"
+            port:
+              - ens1f0np0
+              - ens1f1np1
+          ipv4:
+            enabled: true
+            address:
+              - ip: {ocp_node3_ip}
+                prefix-length: {ocp_machine_network_prefix}
+            dhcp: false
+          ipv6:
+            enabled: false
+            dhcp: false
+      dns-resolver:
+        config:
+          server:
+            - {ocp_dns_server}
+      routes:
+        config:
+          - destination: 0.0.0.0/0
+            next-hop-address: {ocp_gateway}
+            next-hop-interface: bond0
+            table-id: 254
+----
++
+NOTE: Replace `rootDeviceHints`, the interface names and the MAC addresses with the values collected for each node. Node IPs, gateway, DNS and NTP come from `000_vars.adoc`. This example is a compact three-node cluster (`compute` replicas `0`), so the control plane nodes also run workloads. To add worker or infra nodes, add hosts with `role: worker`.
+
+==== Generating the Agent ISO
+. Backup a copy of both files, as it will be consumed to generate the ISO files.
++
+[source,bash]
+----
+$ cp agent-config.yaml ../backups/
+$ cp install-config.yaml ../backups/
+----
+
+. Install the `nmstate` package.
++
+[source,bash]
+----
+$ sudo dnf install nmstate
+----
+
+. Generate the Agent ISO image.
++
+[source,bash]
+----
+$ openshift-install agent create image
+----
+
+==== Completing the Installation
+. Mount the generated `agent.x86_64.iso` image onto your cluster nodes using your server's remote management tool (e.g., HPE iLO or Dell iDRAC) and boot the machines.
+
+. Monitor the initial agent rendezvous and bootstrap process.
++
+[source,bash,subs="attributes+"]
+----
+$ openshift-install agent wait-for bootstrap-complete --dir ~/ocp-{ocp_name}-installation/install/
+----
+
+. Monitor the installation process. The command succeeds when the Cluster Version Operator finishes deploying the OpenShift Container Platform cluster from the Kubernetes API server.
++
+[source,bash,subs="attributes+"]
+----
+$ openshift-install agent wait-for install-complete --dir ~/ocp-{ocp_name}-installation/install/
+
+INFO Time elapsed: 28m22s
+INFO Install complete!
+INFO To access the cluster as the system:admin user when using 'oc', run 'export KUBECONFIG=/home/user/ocp-{ocp_name}-installation/install/auth/kubeconfig'
+INFO Access the OpenShift Web Console at https://console-openshift-console.apps.{ocp_name}.{ocp_domain}
+INFO Login to the console with user: "kubeadmin", password: "<random_password>"
+----
+
+. To verify that control plane nodes are up and running, verify that the nodes are in `Ready` status.
++
+[source,bash,subs="attributes+"]
+----
+$ export KUBECONFIG=~/ocp-{ocp_name}-installation/install/auth/kubeconfig
+
+$ oc whoami
+system:admin
+
+$ oc get nodes
+NAME                              STATUS   ROLES                         AGE   VERSION
+node1.{ocp_name}.{ocp_domain}     Ready    control-plane,master,worker   1m    v1.xx.x+xxxxxxx
+node2.{ocp_name}.{ocp_domain}     Ready    control-plane,master,worker   1m    v1.xx.x+xxxxxxx
+node3.{ocp_name}.{ocp_domain}     Ready    control-plane,master,worker   1m    v1.xx.x+xxxxxxx
+----
+
+. Verify that all `ClusterOperators` report an `Available` status of `True`, while both `Progressing` and `Degraded` statuses are `False`.
++
+[source,bash,subs="attributes+"]
+----
+$ oc get co
+
+NAME                                       VERSION              AVAILABLE   PROGRESSING   DEGRADED   SINCE
+authentication                             {ocp_version_full}   True        False         False      1h
+baremetal                                  {ocp_version_full}   True        False         False      1h
+cloud-controller-manager                   {ocp_version_full}   True        False         False      1h
+cloud-credential                           {ocp_version_full}   True        False         False      1h
+cluster-autoscaler                         {ocp_version_full}   True        False         False      1h
+config-operator                            {ocp_version_full}   True        False         False      1h
+console                                    {ocp_version_full}   True        False         False      1h
+control-plane-machine-set                  {ocp_version_full}   True        False         False      1h
+csi-snapshot-controller                    {ocp_version_full}   True        False         False      1h
+dns                                        {ocp_version_full}   True        False         False      1h
+etcd                                       {ocp_version_full}   True        False         False      1h
+image-registry                             {ocp_version_full}   True        False         False      1h
+ingress                                    {ocp_version_full}   True        False         False      1h
+insights                                   {ocp_version_full}   True        False         False      1h
+kube-apiserver                             {ocp_version_full}   True        False         False      1h
+kube-controller-manager                    {ocp_version_full}   True        False         False      1h
+kube-scheduler                             {ocp_version_full}   True        False         False      1h
+kube-storage-version-migrator              {ocp_version_full}   True        False         False      1h
+machine-api                                {ocp_version_full}   True        False         False      1h
+machine-approver                           {ocp_version_full}   True        False         False      1h
+machine-config                             {ocp_version_full}   True        False         False      1h
+marketplace                                {ocp_version_full}   True        False         False      1h
+monitoring                                 {ocp_version_full}   True        False         False      1h
+network                                    {ocp_version_full}   True        False         False      1h
+node-tuning                                {ocp_version_full}   True        False         False      1h
+openshift-apiserver                        {ocp_version_full}   True        False         False      1h
+openshift-controller-manager               {ocp_version_full}   True        False         False      1h
+openshift-samples                          {ocp_version_full}   True        False         False      1h
+operator-lifecycle-manager                 {ocp_version_full}   True        False         False      1h
+operator-lifecycle-manager-catalog         {ocp_version_full}   True        False         False      1h
+operator-lifecycle-manager-packageserver   {ocp_version_full}   True        False         False      1h
+service-ca                                 {ocp_version_full}   True        False         False      1h
+storage                                    {ocp_version_full}   True        False         False      1h
+----
+
+. You can now access the cluster via the console webpage or API.
++
+[source,bash,subs="attributes+"]
+----
+$ oc whoami --show-console
+https://console-openshift-console.apps.{ocp_name}.{ocp_domain}
+
+$ oc whoami --show-server
+https://api.{ocp_name}.{ocp_domain}:6443
+----

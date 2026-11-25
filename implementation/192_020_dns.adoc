@@ -1,0 +1,106 @@
+== DNS
+The following DNS records must be present in your environment before starting the installation.
+
+. Create the following records for the OpenShift components as specified below.
++
+[cols="2,1,1,2,2,3", options="header"]
+|===
+| Component | Forward Record | Reverse Record | FQDN | Target | Purpose
+
+| OpenShift API
+| A/AAAA or CNAME
+| PTR
+| `api.{ocp_name}.{ocp_domain}`
+| External LB/VIP
+| The management endpoint for `oc` CLI and the Web Console.
+
+| OpenShift Internal API
+| A/AAAA or CNAME
+| PTR
+| `api-int.{ocp_name}.{ocp_domain}`
+| Internal LB/VIP
+| Enables internal node communication and the cluster ignition/bootstrap process.
+
+| Wildcard Apps
+| A/AAAA or CNAME
+| Not required
+| `*.apps.{ocp_name}.{ocp_domain}`
+| Ingress LB/VIP
+| Routes external traffic to application services via the Ingress controller.
+|===
+
+. Create the following records for each node in the cluster.
++
+[cols="1,2,1,2", options="header"]
+|===
+| Node | Forward Record | Reverse Record | Target
+
+| Master 
+| A/AAAA or CNAME
+| PTR
+| Master Node IPs (one per node)
+
+| Worker
+| A/AAAA or CNAME
+| PTR
+| Worker Node IPs (one per node)
+|===
++
+[IMPORTANT]
+====
+A/AAAA or CNAME records provide forward resolution, while PTR records provide reverse resolution.
+
+Reverse records are critical because Red Hat Enterprise Linux CoreOS (RHCOS) uses them to set node hostnames, unless hostnames are explicitly provided via DHCP.
+====
+
+. Create forward and reverse records for the supporting infrastructure. The mirror registry hostname must resolve before images are mirrored, and before the cluster is installed.
++
+[cols="1,2,2", options="header"]
+|===
+| Component | Record | Target
+
+| Bastion
+| `{ocp_bastion_host}`
+| Bastion IP
+
+| Mirror Registry
+| `{ocp_mirror_registry_server}`
+| Mirror registry IP (or VIP when using an HA mirror registry)
+
+ifdef::registry_ha[]
+| Mirror Registry nodes
+| `{ocp_mirror_registry_node1}`, `{ocp_mirror_registry_node2}`
+| Mirror registry node IPs (one per node)
+endif::[]
+
+| Load Balancer
+| `{ocp_lb_host}`
+| Load balancer IP (or VIP)
+|===
+
+. To verify forward and reverse DNS resolution for all components, use the `dig` command as shown in the example below.
++
+[source,bash,subs="attributes+"]
+----
+# Forward Resolution: Verify Name to IP
+
+$ dig +short api.{ocp_name}.{ocp_domain}
+<API-IP>
+
+$ dig +short api-int.{ocp_name}.{ocp_domain}
+<API-IP>
+
+$ dig +short test.apps.{ocp_name}.{ocp_domain}
+<INGRESS-IP>
+
+$ dig +short {ocp_mirror_registry_server}
+<MIRROR-REGISTRY-IP>
+----
++
+[source,bash,subs="attributes+"]
+----
+# Reverse Resolution: Verify IP to Name (PTR)
+
+$ dig -x <API-IP> +short
+api.{ocp_name}.{ocp_domain}.
+----

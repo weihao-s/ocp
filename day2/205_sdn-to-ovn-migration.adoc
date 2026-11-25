@@ -1,0 +1,129 @@
+== OpenShiftSDN to OVNKubernetes Migration
+OpenShiftSDN is not supported starting from OpenShift Container Platform 4.17. Therefore, CNI should be migrated from OpenShiftSDN to OVNKubernetes via the limited live migration method **before** upgrading to 4.17.
+
+=== Migration Procedure
+Migrating to the OVNKubernetes network plugin by using the limited live migration method is a multiple step process that requires users to check the behaviour of egress IP resources, egress firewall resources and multicast enabled namespaces. Administrators must also review any network policies in their deployment and remove egress router resources before initiating the limited live migration process.
+
+As part of the migration, below functionality will be interrupted during the procedure:
+* EgressIP functionality is disabled during a limited live migration
+* Multicast functionality is disabled during a limited live migration
+* EgressNetworkPolicy will remain functional during the limited live migration
+* Multi-tenant feature is only supported by OpenShift-SDN and will stop working during and after the migration is completed
+
+Red Hat KB: https://access.redhat.com/solutions/7057169
+
+=== Pre-Migration Checks
+The following procedures should be used in succession.
+
+. Check for egress firewall resources.
++
+[source,bash]
+----
+$ oc get egressnetworkpolicies.network.openshift.io -A
+----
+
+. Check for multicast enabled namespaces.
++
+[source,bash]
+----
+$ oc get netnamespace -o json | jq -r '.items[] | select(.metadata.annotations."netnamespace.network.openshift.io/multicast-enabled" == "true") | .metadata.name'
+----
+
+. Check for egress router pods running on the cluster
++
+[source,bash]
+----
+$ oc get pods --all-namespaces -o json | jq '.items[] | select(.metadata.annotations."pod.network.openshift.io/assign-macvlan" == "true") | {name: .metadata.name, namespace: .metadata.namespace}'
+----
+
+. Check NMState operator is installed and if `NodeNetworkConfigurationPolicy` is configured.
++
+[source,bash]
+----
+$ oc get subs -A | grep -i nmstate
+
+$ oc get nncp -A
+$ oc delete nncp <nncp_manifest_filename>
+----
+
+IMPORTANT: Remove any of the resources, if they are found in step 1-4.
+
+. Take a backup of egress IPs addresses.
++
+[source,bash]
+----
+$ oc get netnamespaces -ojson | jq -c '.items[] | select(.egressIPs != null)' > egressIP-<clustername>.txt
+----
+
+. Verify current `NetworkPlugin` type, and take a backup if its still running in `OpenShiftSDN`.
++
+[source,bash]
+----
+$ oc get network.config -oyaml > networkconfig-<clustername>.txt
+$ oc get network.operator.openshift.io cluster -o jsonpath='{.spec.defaultNetwork.type}{"\n"}'
+----
+
+=== Initiating Migration
+. Initiate the network plugin migration.
++
+[source,bash]
+----
+$ oc patch Network.config.openshift.io cluster --type=merge --patch '{"metadata":{"annotations":{"network.openshift.io/network-type-migration":""}},"spec":{"networkType":"OVNKubernetes"}}'
+----
+
+. Monitor the migration status.
++
+[source,bash]
+----
+$ watch -n1 'oc get network.config/cluster -o json | jq ".status.conditions[] | \"\\(.type) \\(.status) \\(.reason) \\(.message)\"" -r | column --table --table-columns NAME,STATUS,REASON,MESSAGE; echo; oc get mcp -o wide; echo; oc get node -o "custom-columns=NAME:metadata.name,STATE:metadata.annotations.machineconfiguration\\.openshift\\.io/state,DESIRED:metadata.annotations.machineconfiguration\\.openshift\\.io/desiredConfig,CURRENT:metadata.annotations.machineconfiguration\\.openshift\\.io/currentConfig,REASON:metadata.annotations.machineconfiguration\\.openshift\\.io/reason"'
+----
+
+Below activities will happen as part of the migration:
+. `openshift-ovn-kubernetes` project is created, `ovnkube-node` DaemonSet and `ovnkube-control-plane` is deployed.
+. `openshift-sdn` DaemonSets will be restarted.
+. MTU update MachineConfig is applied, and nodes will reboot as part of MCP rollout. (Check `network.config` for MTU value update)
+. CNI plugin MachineConfig is applied, and nodes will reboot as part of MCP rollout.
+. `openshift-sdn` DaemonSets will be purged, and no pods will be running in the `openshift-sdn` namespace.
+. If migration is successful, status of `network.config` will show `networkType: OVNKubernetes` and `NetworkTypeMigrationCompleted`.
+
+=== Post-Migration checks
+. Ensure all Egress IPs addresses are migrated from OpenShiftSDN to OVNKubernetes.
++
+[source,bash]
+----
+$ oc get egressip
+----
+
+. Test egress connectivity from application pod.
+See <<day2-egressip,EgressIP>>.
+
+. Once verified that migration is successful, apply below changes.
++
+[source,bash]
+----
+$ oc get po --no-headers -n openshift-sdn | wc -l
+0
+
+$ oc delete project openshift-sdn
+
+$ oc annotate network.config cluster network.openshift.io/network-type-migration-
+----
+
+=== Rollback
+NOTE: Migration to OVN-Kubernetes is intended to be a one-way process. Rollback to OpenShiftSDN is only possible on versions that still support SDN (up to 4.16), and only before you delete the `openshift-sdn` project / clean up migration annotations.
+
+. Perform the same pre-migration checks.
+
+. Initiate the network plugin migration.
++
+[source,bash]
+----
+$ oc patch Network.config.openshift.io cluster --type=merge --patch '{"metadata":{"annotations":{"network.openshift.io/network-type-migration":""}},"spec":{"networkType":"OpenShiftSDN"}}'
+----
+
+. Monitor the migration status.
++
+[source,bash]
+----
+$ watch -n1 'oc get network.config/cluster -o json | jq ".status.conditions[] | \"\\(.type) \\(.status) \\(.reason) \\(.message)\"" -r | column --table --table-columns NAME,STATUS,REASON,MESSAGE; echo; oc get mcp -o wide; echo; oc get node -o "custom-columns=NAME:metadata.name,STATE:metadata.annotations.machineconfiguration\\.openshift\\.io/state,DESIRED:metadata.annotations.machineconfiguration\\.openshift\\.io/desiredConfig,CURRENT:metadata.annotations.machineconfiguration\\.openshift\\.io/currentConfig,REASON:metadata.annotations.machineconfiguration\\.openshift\\.io/reason"'
+----

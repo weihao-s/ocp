@@ -1,0 +1,516 @@
+== Installation
+
+=== About Red Hat Enterprise Linux CoreOS (RHCOS)
+Red Hat Enterprise Linux CoreOS (RHCOS) represents the next generation of single-purpose container operating system technology by providing the quality standards of Red Hat Enterprise Linux (RHEL) with automated, remote upgrade features.
+
+RHCOS is supported only as a component of OpenShift Container Platform {ocp_version} for all OpenShift Container Platform machines, and is the only supported operating system for OpenShift Container Platform control plane, or master, machines.
+
+=== Installing Red Hat OpenShift on User-Provisioned Infrastructure (UPI)
+To install OpenShift Container Platform on infrastructure that you provisioned, install Red Hat Enterprise Linux CoreOS (RHCOS) by using the generated Ignition config files. Providing these files ensures the bootstrap process begins automatically after the machines reboot.
+
+==== Creating the Installation Configuration File
+The Install Configuration File `(install-config.yaml)` file is the primary configuration source for your OpenShift cluster.
+
+Within this file, you define all the cluster parameters required for the deployment, which is then used to generate the Kubernetes manifests and Ignition configuration files necessary for the cluster installation.
+
+. Navigate into the `install` directory.
++
+[source,bash,subs="attributes+"]
+----
+$ cd ~/ocp-{ocp_name}-installation/install
+----
+
+. Create the `install-config.yaml` file, and modify the configurations accordingly.
++
+[source,yaml,subs="attributes+"]
+----
+$ vi install-config.yaml
+
+apiVersion: v1
+baseDomain: {ocp_domain}
+compute:
+- architecture: amd64
+  hyperthreading: Enabled
+  name: worker
+  replicas: 0
+controlPlane:
+  architecture: amd64
+  hyperthreading: Enabled
+  name: master
+  replicas: 3
+metadata:
+  name: {ocp_name}
+networking:
+  clusterNetwork:
+  - cidr: 10.128.0.0/16
+    hostPrefix: 23
+  machineNetwork:
+  - cidr: {ocp_machine_network}
+  networkType: OVNKubernetes
+  serviceNetwork:
+  - 172.30.0.0/16
+fips: false
+platform:
+  none: {}
+pullSecret: '{"auths":{"{ocp_mirror_registry_server}:{ocp_mirror_registry_port}":{"auth":"YWRtaW46cGFzc3dvcmQ="}}}'
+sshKey: 'ssh-ed25519 AAAAC3NzaC1lZ....'
+additionalTrustBundle: |
+  -----BEGIN CERTIFICATE-----
+   <mirror-registry-cert>
+  -----END CERTIFICATE-----
+imageContentSources:
+  - mirrors:
+    - {ocp_mirror_registry_server}:{ocp_mirror_registry_port}/openshift/release-images
+    source: quay.io/openshift-release-dev/ocp-release
+  - mirrors:
+    - {ocp_mirror_registry_server}:{ocp_mirror_registry_port}/openshift/release
+    source: quay.io/openshift-release-dev/ocp-v4.0-art-dev
+----
+
+. Backup a copy of `install-config.yaml` into the `backups` directory, as it will be consumed to generate the manifest files.
++
+[source,bash,subs="attributes+"]
+----
+$ cp install-config.yaml ~/ocp-{ocp_name}-installation/backups/install-config.yaml
+----
+
+. Generate the OpenShift manifest files.
++
+[source,bash]
+----
+$ openshift-install create manifests --dir .
+
+INFO Consuming Install Config from target directory
+WARNING Making control-plane schedulable by setting MastersSchedulable to true for Scheduler cluster settings
+INFO Manifests created in: manifests and openshift
+----
+
+. To prevent pods from being scheduled onto the Control Plane (Master) nodes, set the `mastersSchedulable` value to `false` in the `manifests/cluster-scheduler-02-config.yml` file.
++
+[source,yaml]
+----
+$ vi manifests/cluster-scheduler-02-config.yml
+
+apiVersion: config.openshift.io/v1
+kind: Scheduler
+metadata:
+  creationTimestamp: null
+  name: cluster
+spec:
+  mastersSchedulable: false
+  policy:
+    name: ""
+status: {}
+----
+
+. Generate the OpenShift ignition files.
++
+[source,bash]
+----
+$ openshift-install create ignition-configs --dir .
+
+INFO Consuming OpenShift Install (Manifests) from target directory
+INFO Consuming Common Manifests from target directory
+INFO Consuming Worker Machines from target directory
+INFO Consuming Openshift Manifests from target directory
+INFO Consuming Master Machines from target directory
+INFO Ignition-Configs created in: . and auth
+----
+
+==== Webserver to Host Ignition Files
+During the cluster bootstrap process, RHCOS nodes must fetch these Ignition configuration files to configure their internal filesystems and initialize OpenShift services.
+
+The simplest way to achieve this is by hosting them over an `httpd` webserver. The following steps demonstrate how to configure the `httpd` service.
+
+. On your bastion node, install and start the `httpd` service.
++
+[source,bash]
+----
+$ sudo dnf install httpd
+$ sudo systemctl enable --now httpd
+----
+
+. Backup the original `httpd` configuration file.
++
+[source,bash]
+----
+$ sudo cp /etc/httpd/conf/httpd.conf /etc/httpd/conf/httpd.conf-bak
+----
+
+. To prevent conflicts with the previously configured load balancer, modify the `httpd.conf` file to serve traffic over port `8080` instead of the default port `80`.
++
+[source,bash]
+----
+$ sudo vi /etc/httpd/conf/httpd.conf
+
+# Listen 12.34.56.78:80
+Listen 8080
+----
+
+. Configure the firewall to allow traffic for port `8080`.
++
+[source,bash]
+----
+$ sudo firewall-cmd --permanent --add-port=8080/tcp
+$ sudo firewall-cmd --reload
+$ sudo firewall-cmd --list-all
+----
+
+. Reload and verify that the `httpd` service is running with the new changes.
++
+[source,bash,subs="attributes+"]
+----
+$ sudo systemctl reload httpd
+
+$ systemctl status httpd
+● httpd.service - The Apache HTTP Server
+   Loaded: loaded (/usr/lib/systemd/system/httpd.service; disabled; vendor preset: disabled)
+   Active: active (running) since Wed 202X-01-01 00:00:00 +08; 2min 42s ago
+     Docs: man:httpd.service(8)
+ Main PID: 18043 (httpd)
+   Status: "Running, listening on: port 8080"
+    Tasks: 213 (limit: 22465)
+   Memory: 18.3M
+   CGroup: /system.slice/httpd.service
+           ├─18043 /usr/sbin/httpd -DFOREGROUND
+           ├─18063 /usr/sbin/httpd -DFOREGROUND
+           ├─18064 /usr/sbin/httpd -DFOREGROUND
+           ├─18065 /usr/sbin/httpd -DFOREGROUND
+           └─18066 /usr/sbin/httpd -DFOREGROUND
+
+Jan 01 00:00:00 bastion.{ocp_name}.{ocp_domain} systemd[1]: Starting The Apache HTTP Server...
+Jan 01 00:00:00 bastion.{ocp_name}.{ocp_domain} systemd[1]: Started The Apache HTTP Server.
+Jan 01 00:00:00 bastion.{ocp_name}.{ocp_domain} httpd[18043]: Server configured, listening on: port 8080
+----
+
+. Create the `ocp/ignition` directory under `/var/www/html`, and copy the ignition files over.
++
+[source,bash,subs="attributes+"]
+----
+$ sudo mkdir -p /var/www/html/ocp/ignition
+$ sudo cp ~/ocp-{ocp_name}-installation/install/*.ign /var/www/html/ocp/ignition
+$ sudo chmod 755 /var/www/html/ocp/ignition/*.ign
+
+$ ls -l /var/www/html/ocp/ignition
+total 296
+-rwxr-xr-x. 1 core core 291947 Jan  1 00:00 bootstrap.ign
+-rwxr-xr-x. 1 core core   1725 Jan  1 00:00 master.ign
+-rwxr-xr-x. 1 core core   1725 Jan  1 00:00 worker.ign
+----
+
+==== Setting up Red Hat Enterprise Linux CoreOS (RHCOS)
+The following steps demonstrate how to install RHCOS on your machines and bring up your OpenShift cluster.
+
+. Download the *Red Hat Enterprise Linux CoreOS (RHCOS) Binary ISO* from the link:https://mirror.openshift.com/pub/openshift-v4/amd64/dependencies/rhcos/{ocp_version}/latest/[Red Hat OpenShift Mirror webpage], and mount the ISO onto your cluster nodes.
++
+NOTE: In a disconnected environment, download the ISO on a host with internet access and transfer it. The ISO must match the installer version: `openshift-install coreos print-stream-json` shows the matching ISO location.
+
+. Once the node has booted from the ISO, configure networking. Use `nmtui` for a single interface, or the bonding commands below if the node uses a bonded NIC pair.
++
+[source,bash]
+----
+$ sudo su -
+
+$ nmtui
+- IPv4 Configuration: Manual
+- Addresses
+- Gateway
+- DNS servers
+- Search domains
+- IPv6 Configuration: Disabled
+- Hostname
+----
++
+image::001-setup-rhcos.png[001-setup-rhcos.png]
++
+Alternatively, configure a single interface with `nmcli`:
++
+[source,bash,subs="attributes+"]
+----
+$ nmcli connection modify <interface> \
+ipv4.method manual \
+ipv4.address <NODE-IP>/{ocp_machine_network_prefix} \
+ipv4.gateway {ocp_gateway} \
+ipv4.dns {ocp_dns_server}
+
+$ nmcli connection up <interface>
+----
+
+. If the node requires NIC bonding (`802.3ad`), configure `bond0` with `nmcli` instead of a single interface.
++
+[source,bash,subs="attributes+"]
+----
+$ nmcli con add type bond con-name bond0 ifname bond0 mode 802.3ad
+$ nmcli con modify bond0 bond.options "mode=802.3ad,miimon=100,lacp_rate=fast"
+
+$ nmcli con add type ethernet con-name bond0-ens1f0np0 ifname ens1f0np0 master bond0
+$ nmcli con add type ethernet con-name bond0-ens1f1np1 ifname ens1f1np1 master bond0
+
+$ nmcli con modify bond0 ipv4.method manual \
+  ipv4.addresses <NODE-IP>/{ocp_machine_network_prefix} \
+  ipv4.gateway {ocp_gateway} \
+  ipv4.dns {ocp_dns_server} \
+  ipv6.method disabled
+
+$ nmcli con up bond0
+----
++
+If NetworkManager bonding does not activate on bare metal, interrupt the bootloader and pass the following kernel arguments instead:
++
+[source,bash,subs="attributes+"]
+----
+bond=bond0:ens1f0np0,ens1f1np1:mode=802.3ad ip=<NODE-IP>::{ocp_gateway}:<NETMASK>:<NODE-FQDN>:bond0:none nameserver={ocp_dns_server}
+----
++
+NOTE: Replace `<NODE-IP>`, `<NETMASK>` and `<NODE-FQDN>` for each node. If the network uses a tagged VLAN, add `vlan=bond0.<VLAN-ID>:bond0` and use `bond0.<VLAN-ID>` as the interface in the `ip=` argument.
+
+. Run the `coreos-installer` command on all of the cluster nodes.
++
+[IMPORTANT]
+====
+Before starting the installation process, ensure the generated Ignition files were created within the last 24 hours. Otherwise, you will encounter an `x509: certificate signed by unknown authority` error, and the installation will fail.
+====
++
+[IMPORTANT]
+====
+Replace `/dev/sdX` with the disk partition you would like to install RHCOS onto.
+
+You can check the partitions by running the `lsblk` command.
+====
++
+*Bootstrap Node*
++
+[source,bash,subs="attributes+"]
+----
+$ coreos-installer install --insecure-ignition --copy-network \
+  --ignition-url=http://bastion.{ocp_name}.{ocp_domain}:8080/ocp/ignition/bootstrap.ign /dev/sdX
+----
++
+*Master Node*
++
+[source,bash,subs="attributes+"]
+----
+$ coreos-installer install --insecure-ignition --copy-network \
+  --ignition-url=http://bastion.{ocp_name}.{ocp_domain}:8080/ocp/ignition/master.ign /dev/sdX
+----
++
+*Worker Node*
++
+[source,bash,subs="attributes+"]
+----
+$ coreos-installer install --insecure-ignition --copy-network \
+  --ignition-url=http://bastion.{ocp_name}.{ocp_domain}:8080/ocp/ignition/worker.ign /dev/sdX
+----
+
+. Upon executing the command, the following logs will appear. Once the *Install complete* message is displayed, shut down the node.
++
+[source,bash]
+----
+Installing Red Hat Enterprise Linux CoreOS 4.1x.xx.xxxxxxxx-x (Plow) x86_64 (512-byte sectors)
+> Read disk 3.5 GiB/3.5GiB (100%)
+Writing Ignition config
+Copying network configuration from /etc/NetworkManager/system-connections/
+Copying /etc/NetworkManager/system-connections/Wired connection 1.nmconnection to installed system
+Install complete.
+----
++
+[source,bash]
+----
+$ shutdown now
+----
+
+. Unmount the ISO from the nodes.
++
+[IMPORTANT]
+====
+You MUST unmount the ISO before rebooting.
+
+Otherwise, the node may boot back into the RHCOS installation environment by default, requiring you to repeat the setup process.
+====
+
+==== Begin the Bootstrapping Process
+If you have configured suitable networking, DNS, and load balancing infrastructure, the OpenShift Container Platform bootstrap process begins automatically after the RHCOS machines have rebooted.
+
+. Power on the *bootstrap* and *master* nodes.
++
+[IMPORTANT]
+====
+For a UPI installation, you must power on the bootstrap node and all control plane (master) nodes at the same time. Otherwise, the installation will fail.
+
+The bootstrap node expects the master nodes to take over the cluster. If that handover does not happen, there is no cluster, and bootstrap will fail.
+====
+
+. On the bastion server, monitor the bootstrapping process.
++
+[source,bash,subs="attributes+"]
+----
+$ openshift-install --dir ~/ocp-{ocp_name}-installation/install/ wait-for bootstrap-complete --log-level=info
+----
+
+. The command succeeds when the Kubernetes API server signals that it has been bootstrapped on the control plane machines.
++
+[NOTE]
+====
+At this stage, it is safe to destroy the bootstrap node and remove its entry from the load balancer configuration.
+
+However, it is recommended to retain them until the cluster is fully operational.
+====
++
+[source,bash,subs="attributes+"]
+----
+INFO Waiting up to 30m0s for the Kubernetes API at https://api.{ocp_name}.{ocp_domain}:6443...
+INFO API v1.xx.x up
+INFO Waiting up to 30m0s for bootstrapping to complete...
+INFO It is now safe to remove the bootstrap resources
+----
+
+==== Begin the Installation Process
+. Once the bootstrapping process is complete, power on the *worker* nodes.
+
+. To verify that control plane nodes are up and running, verify that the nodes are in `Ready` status.
++
+[source,bash,subs="attributes+"]
+----
+$ export KUBECONFIG=~/ocp-{ocp_name}-installation/install/auth/kubeconfig
+
+$ oc whoami
+system:admin
+
+$ oc get nodes
+NAME                              STATUS   ROLES                  AGE   VERSION
+master1.{ocp_name}.{ocp_domain}   Ready    control-plane,master   1m    v1.xx.x+xxxxxxx
+master2.{ocp_name}.{ocp_domain}   Ready    control-plane,master   1m    v1.xx.x+xxxxxxx
+master3.{ocp_name}.{ocp_domain}   Ready    control-plane,master   1m    v1.xx.x+xxxxxxx
+----
+
+. Approve all incoming pending `CertificateSigningRequests`. The worker nodes cannot join the cluster, and the ingress routers cannot start on them, until their CSRs are approved.
++
+[source,bash]
+----
+# Approve CSR manually
+$ oc get csr
+$ oc adm certificate approve <csr-xxxxx>
+
+OR
+
+# Indefinite loop to approve CSR every 10 seconds
+$ while true; do oc get csr -o go-template='{{range .items}}{{if not .status}}{{.metadata.name}}{{"\n"}}{{end}}{{end}}' | xargs --no-run-if-empty oc adm certificate approve; sleep 10; done
+----
++
+NOTE: Keep approving until every worker node has joined. Each node raises two CSRs (client, then serving). Stop the loop with `Ctrl+C` once all nodes are `Ready`.
+
+. On the bastion server, monitor the installation process.
++
+[source,bash,subs="attributes+"]
+----
+$ openshift-install --dir ~/ocp-{ocp_name}-installation/install/ wait-for install-complete
+INFO Waiting up to 30m0s for the cluster to initialize...
+----
+
+. The command succeeds when the Cluster Version Operator finishes deploying the OpenShift Container Platform cluster from the Kubernetes API server.
++
+[source,bash,subs="attributes+"]
+----
+INFO Waiting up to 30m0s for the cluster to initialize...
+INFO Waiting up to 10m0s for the cluster and its configure resources to become stable...
+INFO It is now safe to remove the bootstrap resources
+INFO Time elapsed: 18m22s
+INFO Install complete!
+INFO To access the cluster as the system:admin user when using 'oc', run 'export KUBECONFIG=~/ocp-{ocp_name}-installation/install/auth/kubeconfig'
+INFO Access the OpenShift Web Console at https://console-openshift-console.apps.{ocp_name}.{ocp_domain}
+INFO Login to the console with user: "kubeadmin", password: "<random_password>"
+----
+
+. Once all `CertificateSigningRequests` are approved and the nodes have joined the cluster, the OpenShift deployment is complete. All nodes should be in `Ready` status.
++
+[source,bash,subs="attributes+"]
+----
+$ oc get nodes
+NAME                              STATUS   ROLES                  AGE   VERSION
+master1.{ocp_name}.{ocp_domain}   Ready    control-plane,master   1h    v1.xx.x+xxxxxxx
+master2.{ocp_name}.{ocp_domain}   Ready    control-plane,master   1h    v1.xx.x+xxxxxxx
+master3.{ocp_name}.{ocp_domain}   Ready    control-plane,master   1h    v1.xx.x+xxxxxxx
+worker1.{ocp_name}.{ocp_domain}   Ready    worker                 10m   v1.xx.x+xxxxxxx
+worker2.{ocp_name}.{ocp_domain}   Ready    worker                 10m   v1.xx.x+xxxxxxx
+----
+
+. Verify that all `ClusterOperators` report an `Available` status of `True`, while both `Progressing` and `Degraded` statuses are `False`.
++
+[source,bash,subs="attributes+"]
+----
+$ oc get co
+
+NAME                                       VERSION              AVAILABLE   PROGRESSING   DEGRADED   SINCE
+authentication                             {ocp_version_full}   True        False         False      1h
+baremetal                                  {ocp_version_full}   True        False         False      1h
+cloud-controller-manager                   {ocp_version_full}   True        False         False      1h
+cloud-credential                           {ocp_version_full}   True        False         False      1h
+cluster-autoscaler                         {ocp_version_full}   True        False         False      1h
+config-operator                            {ocp_version_full}   True        False         False      1h
+console                                    {ocp_version_full}   True        False         False      1h
+control-plane-machine-set                  {ocp_version_full}   True        False         False      1h
+csi-snapshot-controller                    {ocp_version_full}   True        False         False      1h
+dns                                        {ocp_version_full}   True        False         False      1h
+etcd                                       {ocp_version_full}   True        False         False      1h
+image-registry                             {ocp_version_full}   True        False         False      1h
+ingress                                    {ocp_version_full}   True        False         False      1h
+insights                                   {ocp_version_full}   True        False         False      1h
+kube-apiserver                             {ocp_version_full}   True        False         False      1h
+kube-controller-manager                    {ocp_version_full}   True        False         False      1h
+kube-scheduler                             {ocp_version_full}   True        False         False      1h
+kube-storage-version-migrator              {ocp_version_full}   True        False         False      1h
+machine-api                                {ocp_version_full}   True        False         False      1h
+machine-approver                           {ocp_version_full}   True        False         False      1h
+machine-config                             {ocp_version_full}   True        False         False      1h
+marketplace                                {ocp_version_full}   True        False         False      1h
+monitoring                                 {ocp_version_full}   True        False         False      1h
+network                                    {ocp_version_full}   True        False         False      1h
+node-tuning                                {ocp_version_full}   True        False         False      1h
+openshift-apiserver                        {ocp_version_full}   True        False         False      1h
+openshift-controller-manager               {ocp_version_full}   True        False         False      1h
+openshift-samples                          {ocp_version_full}   True        False         False      1h
+operator-lifecycle-manager                 {ocp_version_full}   True        False         False      1h
+operator-lifecycle-manager-catalog         {ocp_version_full}   True        False         False      1h
+operator-lifecycle-manager-packageserver   {ocp_version_full}   True        False         False      1h
+service-ca                                 {ocp_version_full}   True        False         False      1h
+storage                                    {ocp_version_full}   True        False         False      1h
+----
+
+. You can now access the cluster via the console webpage or API.
++
+[source,bash,subs="attributes+"]
+----
+$ oc whoami --show-console
+https://console-openshift-console.apps.{ocp_name}.{ocp_domain}
+
+$ oc whoami --show-server
+https://api.{ocp_name}.{ocp_domain}:6443
+----
+
+=== Troubleshooting the Installation Process
+If you need to troubleshoot the deployment process, you can access the nodes and run `journalctl` to view the installation logs. From the bastion node, SSH into the target node using the `core` user.
+
+[source,bash]
+----
+$ ssh core@bootstrap
+
+[root@bastion ~]$ ssh core@bootstrap
+The authenticity of host 'bootstrap (<BOOTSTRAP_IP>)' can't be established.
+ECDSA key fingerprint is SHA256:xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.
+Are you sure you want to continue connecting (yes/no/[fingerprint])? yes
+Warning: Permanently added 'bootstrap,<BOOTSTRAP_IP>' (ECDSA) to the list of known hosts.
+Red Hat Enterprise Linux CoreOS 4.1x.xx.xxxxxxxx-x
+  Part of OpenShift 4.1x, RHCOS is a Kubernetes native operating system
+  managed by the Machine Config Operator (`clusteroperator/machine-config`).
+
+WARNING: Direct SSH access to machines is not recommended; instead,
+make configuration changes via `machineconfig` objects:
+  https://docs.openshift.com/container-platform/4.1x/architecture/architecture-rhcos.html
+
+---
+This is the bootstrap node; it will be destroyed when the master is fully up.
+
+The primary services are release-image.service followed by bootkube.service. To watch their status, run e.g.
+
+  journalctl -b -f -u release-image.service -u bootkube.service
+----

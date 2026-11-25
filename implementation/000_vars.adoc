@@ -1,0 +1,52 @@
+:ocp_version: 4.21
+:ocp_version_dash_format: 4-21
+:ocp_version_full: 4.21.15
+:ocp_name: test
+:ocp_domain: example.com
+:ocp_mirror_registry_server: quay.{ocp_name}.{ocp_domain}
+:ocp_mirror_registry_dir: /opt/registry
+:odf_channel: stable-{ocp_version}
+:lvms_channel: stable-{ocp_version}
+:logging_channel: stable-6.6
+:acm_channel: release-2.16
+:quay_channel: stable-3.17
+:ocp_mirror_registry_port: 8443
+:ocp_mirror_registry_node1: quay1.{ocp_name}.{ocp_domain}
+:ocp_mirror_registry_node2: quay2.{ocp_name}.{ocp_domain}
+:ocp_bastion_host: bastion.{ocp_name}.{ocp_domain}
+:ocp_lb_host: nginx-dp.{ocp_name}.{ocp_domain}
+
+// Cluster network (compact cluster: node1-3 are master + worker)
+:ocp_machine_network: 10.0.20.0/24
+:ocp_machine_network_prefix: 24
+:ocp_gateway: 10.0.20.1
+:ocp_dns_server: <DNS-IP>
+:ocp_ntp_server: <NTP-IP>
+:ocp_node1_ip: 10.0.20.11
+:ocp_node2_ip: 10.0.20.12
+:ocp_node3_ip: 10.0.20.13
+
+// ---------- Feature flags ----------
+// Choose one value for each option below.
+:install_method: abi
+// abi | upi
+:load_balancer: nginx
+// nginx | haproxy
+:storage: odf
+// odf | lvms
+
+// Comment out a flag (prefix with //) to leave that section out of the document.
+:registry_ha:
+:enable_ldap:
+// :enable_custom_ingress_cert:
+// :enable_etcd_backup:
+:enable_logging:
+:enable_metallb:
+:enable_ocpvirt:
+:enable_acm:
+:enable_acs:
+:enable_gitops:
+:enable_oadp:
+:enable_quay:
+:enable_compliance:
+:enable_hypershift:

@@ -1,0 +1,47 @@
+== Disabling Self-Provisioner
+Disabling the `self-provisioner` prevents authenticated users from creating their own projects, ensuring that project creation is controlled by administrators. 
+
+. Remove the `self-provisioner` cluster role from the `system:authenticated:oauth` group.
++
+[source,bash]
+----
+$ oc adm policy remove-cluster-role-from-group self-provisioner system:authenticated:oauth
+clusterrole.rbac.authorization.k8s.io/self-provisioner removed: "system:authenticated:oauth"
+----
+
+. Prevent the change from being reverted when the API server restarts, by disabling automatic updates of the `self-provisioners` cluster role binding.
++
+[source,bash]
+----
+$ oc annotate clusterrolebinding.rbac self-provisioners 'rbac.authorization.kubernetes.io/autoupdate=false' --overwrite
+$ oc patch clusterrolebinding.rbac self-provisioners -p '{"subjects": null}'
+----
+
+. Verify that a user without `cluster-admin` can no longer create projects. The command is expected to be refused.
++
+[source,bash]
+----
+$ oc new-project test-self-provisioner --as=<non-admin-user>
+Error from server (Forbidden): You may not request a new project via this API.
+----
+
+== Removing the kubeadmin user
+After you define an identity provider and create a new `cluster-admin` user, you may remove the `kubeadmin` user
+to improve cluster security.
+
+. Before removing `kubeadmin`, confirm that an identity provider user has `cluster-admin` access and can log in. Otherwise you can lock yourself out of the cluster.
++
+[source,bash,subs="attributes+"]
+----
+$ oc login -u admin https://api.{ocp_name}.{ocp_domain}:6443
+$ oc auth can-i '*' '*' --all-namespaces
+yes
+----
+
+. Remove the `kubeadmin` secret.
++
+[source,bash]
+----
+$ oc delete secret kubeadmin -n kube-system
+secret "kubeadmin" deleted
+----

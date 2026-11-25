@@ -1,0 +1,74 @@
+== Preparation for OpenShift Installation
+
+=== SSH Connectivity to OpenShift Cluster Nodes from Bastion
+During an OpenShift Container Platform installation, you can provide an SSH public key to the installation program.
+
+The key is passed to the Red Hat Enterprise Linux CoreOS (RHCOS) nodes through their ignition config files and is added to the `~/.ssh/authorized_keys` list for the core user on each RHCOS node, enabling passwordless authentication.
+
+[NOTE]
+====
+In this example, we will grant SSH access to the cluster nodes for the `root` user. You may adjust these steps accordingly if you prefer to use a different user.
+
+Use the same user that owns the `~/ocp-{ocp_name}-installation` directory created in the Bastion Server section, so that the SSH key, the installation files and the `kubeconfig` stay in one home directory.
+====
+
+. Switch to the `root` user.
++
+[source,bash]
+----
+$ sudo su -
+----
+
+. Generate a SSH key pair for cluster node SSH access.
++
+[source,bash]
+----
+$ ssh-keygen -t ed25519
+Generating public/private ed25519 key pair.
+Enter file in which to save the key (/root/.ssh/id_ed25519): 
+Created directory '/root/.ssh'.
+Enter passphrase (empty for no passphrase): 
+Enter same passphrase again: 
+Your identification has been saved in /root/.ssh/id_ed25519.
+Your public key has been saved in /root/.ssh/id_ed25519.pub.
+The key fingerprint is:
+SHA256:eBwISDSZgM+Vv+f....
+The key's randomart image is:
++--[ED25519 256]--+
+|o+++..    . .o=*=|
+|. +.o. . o o *.Bo|
+| o . .. . = + B..|
+|  o   .o .o+ E. .|
+|      ..So.+ . + |
+|      ... + . + .|
+|       + . . . . |
+|        o .      |
+|                 |
++----[SHA256]-----+
+----
+
+. Verify that the public SSH key is generated.
++
+[NOTE]
+====
+Provide this value in the `sshKey` field of the `install-config.yaml` file in the next section.
+====
++
+[source,bash,subs="attributes+"]
+----
+$ cat ~/.ssh/id_ed25519.pub
+ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILKsDmEK..... root@bastion.{ocp_name}.{ocp_domain}
+----
+
+. Managing your SSH key with an agent is required for passwordless authentication to your cluster nodes. Add the private key identity to the SSH agent for the `core` user.
++
+[source,bash,subs="attributes+"]
+----
+# Check if ssh-agent process is already running
+$ eval "$(ssh-agent -s)"
+Agent pid 15814
+
+# Add your SSH private key to the ssh-agent
+$ ssh-add ~/.ssh/id_ed25519
+Identity added: /root/.ssh/id_ed25519 (root@bastion.{ocp_name}.{ocp_domain})
+----

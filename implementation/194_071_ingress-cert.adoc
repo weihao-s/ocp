@@ -1,0 +1,32 @@
+== Replacing the Default Ingress Controller Certificate
+You can configure the `IngressController` to use a custom certificate. Do note that the certificate uses the `subjectAltName` extension to specify a wildcard domain, such as `*.apps.{ocp_name}.{ocp_domain}`.
+
+. Create a `Secret` resource containing the custom certificate in the `openshift-ingress` namespace using the `tls.crt` and `tls.key` files.
++
+[source,bash]
+----
+$ oc create secret tls custom-certs-default --cert=tls.crt --key=tls.key -n openshift-ingress
+----
++
+NOTE: `tls.crt` must contain the full chain: the wildcard certificate followed by any intermediate CAs. If the certificate is signed by a private CA, also add that CA to `user-ca-bundle` (see the previous section).
+
+. Update the `IngressController` to reference the new certificate secret.
++
+[source,bash]
+----
+$ oc patch --type=merge --namespace openshift-ingress-operator ingresscontrollers/default --patch '{"spec":{"defaultCertificate":{"name":"custom-certs-default"}}}'
+----
+
+. Wait for the router pods to roll out with the new certificate.
++
+[source,bash]
+----
+$ oc get pods -n openshift-ingress -w
+----
+
+. Verify that the console route presents the new certificate.
++
+[source,bash,subs="attributes+"]
+----
+$ echo | openssl s_client -connect console-openshift-console.apps.{ocp_name}.{ocp_domain}:443 -servername console-openshift-console.apps.{ocp_name}.{ocp_domain} 2>/dev/null | openssl x509 -noout -subject -issuer -dates
+----

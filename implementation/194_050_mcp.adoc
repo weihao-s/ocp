@@ -1,0 +1,46 @@
+== MachineConfigPool
+Machine Config Pools (MCP) group nodes based on the resource types they handle. An MCP manages a set of nodes and their corresponding configurations based on the node-role labels assigned to them.
+
+By default, the cluster installs with two pools: `master` and `worker`. The Machine Config Operator (MCO) manages these pools and facilitates all configuration updates. While you can create custom MCPs for specialized worker node use cases, custom pools for the control plane are not supported.
+
+As we are using dedicated infra nodes to handle OpenShift infrastructure components, we will create an additional custom `infra` Machine Config Pool (MCP).
+
+NOTE: Label the infra nodes first (see Taints & Tolerations). The pool only selects nodes with the `node-role.kubernetes.io/infra` label.
+
+. Create the `infra` MachineConfigPool.
++
+[source,bash,subs="attributes+"]
+----
+$ cd ~/ocp-{ocp_name}-installation/configs
+$ vi mcp-infra.yaml
+
+apiVersion: machineconfiguration.openshift.io/v1
+kind: MachineConfigPool
+metadata:
+  name: infra
+spec:
+  machineConfigSelector:
+    matchExpressions:
+      - {key: machineconfiguration.openshift.io/role, operator: In, values: [worker,infra]}
+  nodeSelector:
+    matchLabels:
+      node-role.kubernetes.io/infra: ""
+----
++
+[source,bash]
+----
+$ oc apply -f mcp-infra.yaml
+machineconfigpool.machineconfiguration.openshift.io/infra created
+----
+
+. The MCP will begin reconciling nodes assigned the `infra` label and start the rollout. Verify the changes once the process is complete.
++
+[source,bash]
+----
+$ oc get mcp infra
+
+NAME    CONFIG               UPDATED   UPDATING   DEGRADED   MACHINECOUNT   READYMACHINECOUNT   UPDATEDMACHINECOUNT   DEGRADEDMACHINECOUNT   AGE
+infra   rendered-infra-xxx   True      False      False      3              3                   3                     0                      10m
+----
++
+The rollout is complete when `UPDATED` is `True` and `UPDATING` is `False`.

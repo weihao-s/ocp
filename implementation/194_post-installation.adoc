@@ -1,0 +1,86 @@
+== Post-Installation
+
+include::194_010_olm.adoc[leveloffset=+1]
+
+=== OAuth (Identity Providers)
+By default, only a `kubeadmin` user exists on your cluster. To specify an identity provider, you must create a custom resource (CR) that describes that identity provider and add it to the cluster.
+
+For a list of identity providers supported in OpenShift Container Platform, refer to the link:https://docs.redhat.com/en/documentation/openshift_container_platform/{ocp_version}/html/authentication_and_authorization/understanding-identity-provider#identity-provider-overview_understanding-identity-provider[documentation].
+
+include::194_020_oauth-htpasswd.adoc[leveloffset=+2]
+
+ifdef::enable_ldap[]
+include::194_021_oauth-ldap.adoc[leveloffset=+2]
+endif::[]
+
+include::194_030_security.adoc[leveloffset=+1]
+
+include::194_040_labels-taints.adoc[leveloffset=+1]
+
+include::194_050_mcp.adoc[leveloffset=+1]
+
+ifeval::["{install_method}" == "upi"]
+include::194_060_ntp.adoc[leveloffset=+1]
+endif::[]
+
+include::194_070_user-ca-bundle.adoc[leveloffset=+1]
+
+ifdef::enable_custom_ingress_cert[]
+include::194_071_ingress-cert.adoc[leveloffset=+1]
+endif::[]
+
+ifdef::enable_etcd_backup[]
+include::194_080_etcd.adoc[leveloffset=+1]
+endif::[]
+
+ifeval::["{storage}" == "odf"]
+include::194_090_lso.adoc[leveloffset=+1]
+
+include::194_091_odf.adoc[leveloffset=+1]
+endif::[]
+
+ifeval::["{storage}" == "lvms"]
+include::194_092_lvms.adoc[leveloffset=+1]
+endif::[]
+
+include::194_095_internal-image-registry.adoc[leveloffset=+1]
+
+include::194_100_monitoring.adoc[leveloffset=+1]
+
+ifdef::enable_logging[]
+include::194_110_logging.adoc[leveloffset=+1]
+endif::[]
+
+ifdef::enable_metallb[]
+include::194_120_metallb.adoc[leveloffset=+1]
+endif::[]
+
+ifdef::enable_ocpvirt[]
+include::194_130_ocpvirt.adoc[leveloffset=+1]
+endif::[]
+
+ifdef::enable_acm[]
+include::194_150_acm.adoc[leveloffset=+1]
+endif::[]
+
+ifdef::enable_acs[]
+include::194_160_acs.adoc[leveloffset=+1]
+endif::[]
+
+ifdef::enable_gitops[]
+include::194_170_gitops.adoc[leveloffset=+1]
+endif::[]
+
+ifdef::enable_oadp[]
+include::194_180_oadp.adoc[leveloffset=+1]
+endif::[]
+
+ifdef::enable_quay[]
+include::194_190_quay.adoc[leveloffset=+1]
+endif::[]
+
+// Compliance hardening (deny-by-default project template, allowedRegistries) is done last,
+// so it does not block the operators installed above.
+ifdef::enable_compliance[]
+include::194_199_compliance.adoc[leveloffset=+1]
+endif::[]

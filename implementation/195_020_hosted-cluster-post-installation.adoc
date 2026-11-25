@@ -1,0 +1,260 @@
+== Hosted Cluster Post-Installation
+Run these steps with the hosted cluster kubeconfig. Mirror rules are already set on the `HostedCluster` `imageContentSources`, and `disableAllDefaultSources: true` is already set under `configuration.operatorhub`. The hosted cluster `mirror` admission policy rejects changes to `ImageDigestMirrorSet`, `ImageTagMirrorSet`, and `OperatorHub`.
+
+=== Creating the Catalog Source
+The Software Catalog stays empty until a `CatalogSource` exists on the hosted cluster. `olmCatalogPlacement: management` runs the catalog pod on the management cluster in `clusters-my-hcp-cluster`.
+
+. Move into the oc-mirror `cluster-resources` directory.
++
+[source,bash]
+----
+$ cd <path-of-output-dir>/working-dir/cluster-resources/
+----
+
+. Apply the Red Hat operators `CatalogSource` to the hosted cluster.
++
+[source,bash,subs="attributes+"]
+----
+$ oc --kubeconfig=$HOME/my-hcp-cluster-kubeconfig apply -f cs-redhat-operator-index-v{ocp_version_dash_format}.yaml
+----
+
+. Confirm the `CatalogSource` is `READY`.
++
+[source,bash,subs="attributes+"]
+----
+$ oc --kubeconfig=$HOME/my-hcp-cluster-kubeconfig get catalogsource -n openshift-marketplace \
+  -o custom-columns=NAME:.metadata.name,STATUS:.status.connectionState.lastObservedState
+
+NAME                                              STATUS
+cs-redhat-operator-index-v{ocp_version_dash_format}   READY
+----
+
+. On the management cluster, confirm the catalog pod is running in the control plane namespace.
++
+[source,bash]
+----
+$ oc get pods -n clusters-my-hcp-cluster | grep catalog
+----
+
+=== Granting cluster-admin to the admin user
+The htpasswd user `admin` can log in, and has no cluster role until you grant one.
+
+. Grant `cluster-admin` to `admin` on the hosted cluster.
++
+[source,bash]
+----
+$ oc --kubeconfig=$HOME/my-hcp-cluster-kubeconfig adm policy add-cluster-role-to-user cluster-admin admin
+clusterrole.rbac.authorization.k8s.io/cluster-admin added: "admin"
+----
+
+=== Compliance Operator for the Hosted Cluster
+Install the Compliance Operator on the hosted cluster and scan it with `ocp4-cis-node` plus a `TailoredProfile` that extends `ocp4-cis`. The hosted cluster has no master nodes. The control plane runs on the hosting cluster, so the platform profile disables those control-plane rules. Create a `ScanSetting` for this scan. Do not reuse the operator `default` `ScanSetting`: its result pod tolerates `node-role.kubernetes.io/infra=reserved`, and these infra nodes are tainted `node-role.kubernetes.io/infra` with an empty value.
+
+. In the hosted cluster web console, navigate to **Ecosystem** → **Software Catalog**.
+. Choose **Compliance Operator** and click **Install**.
+. Keep the default **Installation mode** and namespace so the Operator installs into `openshift-compliance`.
+. Click **Install**.
+. On **Ecosystem** → **Installed Operators**, confirm **Compliance Operator** in `openshift-compliance` is **Succeeded**.
+
+. Confirm the CIS profiles are present.
++
+[source,bash]
+----
+$ oc --kubeconfig=$HOME/my-hcp-cluster-kubeconfig get profile.compliance -n openshift-compliance
+----
+
+. Create the `ScanSetting`. `roles` is `worker` only. Infra nodes carry the worker role, so that scan covers them. The result volume uses `lvms-csi` with `ReadWriteOnce`. The `lvms-csi` StorageClass must exist on the hosted cluster: install LVM Storage on the hosted cluster (same steps as the LVMS section, run with `--kubeconfig=$HOME/my-hcp-cluster-kubeconfig`), or replace `lvms-csi` with a StorageClass that is available there. The infra toleration uses `operator: Exists` so it matches the empty infra taint.
++
+[source,yaml]
+----
+$ vi hcp-scansetting.yaml
+
+apiVersion: compliance.openshift.io/v1alpha1
+kind: ScanSetting
+metadata:
+  name: hcp-scansetting
+  namespace: openshift-compliance
+showNotApplicable: false
+rawResultStorage:
+  storageClassName: lvms-csi
+  nodeSelector:
+    node-role.kubernetes.io/infra: ''
+  pvAccessModes:
+    - ReadWriteOnce
+  rotation: 3
+  size: 5Gi
+  tolerations:
+    - effect: NoSchedule
+      key: node-role.kubernetes.io/infra
+      operator: Exists
+    - effect: NoExecute
+      key: node.kubernetes.io/not-ready
+      operator: Exists
+      tolerationSeconds: 300
+    - effect: NoExecute
+      key: node.kubernetes.io/unreachable
+      operator: Exists
+      tolerationSeconds: 300
+    - effect: NoSchedule
+      key: node.kubernetes.io/memory-pressure
+      operator: Exists
+schedule: '00 20 * * *'
+roles:
+  - worker
+maxRetryOnTimeout: 3
+scanTolerations:
+  - operator: Exists
+----
+
+. Create the `TailoredProfile`. It extends `ocp4-cis`, sets the SCC and NetworkPolicy exemptions, and disables the control-plane rules that do not apply on a hosted cluster.
++
+[source,yaml]
+----
+$ vi cis-hcp-tailored.yaml
+
+apiVersion: compliance.openshift.io/v1alpha1
+kind: TailoredProfile
+metadata:
+  name: cis-hcp-tailored
+  namespace: openshift-compliance
+spec:
+  title: CIS profile for hosted clusters
+  description: Extends ocp4-cis for a hosted cluster. Sets the SCC and NetworkPolicy exemption variables, and disables control-plane checks that do not apply because the control plane runs on the hosting cluster.
+  extends: ocp4-cis
+  setValues:
+  - name: ocp4-var-sccs-with-allowed-capabilities-regex
+    rationale: To exclude extra SCCs from the OCP-CIS rule
+    value: ^privileged$|^hostnetwork-v2$|^restricted-v2$|^restricted-v3$|^nonroot-v2$|^insights-runtime-extractor-scc|^nested-container$
+  - name: ocp4-var-network-policies-namespaces-exempt-regex
+    rationale: To exempt namespaces from network policies
+    value: "^openshift.*|^kube.*|^default$|^ldap-sync$|^open-cluster-management.*|^multicluster-engine$|^metallb-system$|^stackrox$|^quay-enterprise$"
+  disableRules:
+  - name: ocp4-api-server-encryption-provider-cipher
+    rationale: HCP etcd encryption is managed via HostedCluster.spec.secretEncryption on the hosting cluster, not the standard encryption-provider-config
+  - name: ocp4-audit-log-forwarding-enabled
+    rationale: Audit logs reside on the hosting cluster kube-apiserver pods; forwarding is configured there
+  - name: ocp4-ocp-api-server-audit-log-maxbackup
+    rationale: Audit log rotation is managed by the Control Plane Operator on the hosting cluster
+  - name: ocp4-file-permissions-proxy-kubeconfig
+    rationale: The SDN proxy kubeconfig file is not present on hosted cluster worker nodes
+  - name: ocp4-api-server-admission-control-plugin-namespacelifecycle
+    rationale: Not applicable for a hosted cluster because the control plane runs on the hosting cluster
+  - name: ocp4-api-server-admission-control-plugin-noderestriction
+    rationale: Not applicable for a hosted cluster because the control plane runs on the hosting cluster
+  - name: ocp4-api-server-admission-control-plugin-scc
+    rationale: Not applicable for a hosted cluster because the control plane runs on the hosting cluster
+  - name: ocp4-api-server-admission-control-plugin-service-account
+    rationale: Not applicable for a hosted cluster because the control plane runs on the hosting cluster
+  - name: ocp4-api-server-audit-log-maxbackup
+    rationale: Not applicable for a hosted cluster because the control plane runs on the hosting cluster
+  - name: ocp4-api-server-audit-log-maxsize
+    rationale: Not applicable for a hosted cluster because the control plane runs on the hosting cluster
+  - name: ocp4-api-server-audit-log-path
+    rationale: Not applicable for a hosted cluster because the control plane runs on the hosting cluster
+  - name: ocp4-api-server-auth-mode-rbac
+    rationale: Not applicable for a hosted cluster because the control plane runs on the hosting cluster
+  - name: ocp4-api-server-bind-address
+    rationale: Not applicable for a hosted cluster because the control plane runs on the hosting cluster
+  - name: ocp4-api-server-client-ca
+    rationale: Not applicable for a hosted cluster because the control plane runs on the hosting cluster
+  - name: ocp4-api-server-etcd-ca
+    rationale: Not applicable for a hosted cluster because the control plane runs on the hosting cluster
+  - name: ocp4-api-server-etcd-cert
+    rationale: Not applicable for a hosted cluster because the control plane runs on the hosting cluster
+  - name: ocp4-api-server-etcd-key
+    rationale: Not applicable for a hosted cluster because the control plane runs on the hosting cluster
+  - name: ocp4-api-server-kubelet-certificate-authority
+    rationale: Not applicable for a hosted cluster because the control plane runs on the hosting cluster
+  - name: ocp4-api-server-kubelet-client-cert
+    rationale: Not applicable for a hosted cluster because the control plane runs on the hosting cluster
+  - name: ocp4-api-server-kubelet-client-key
+    rationale: Not applicable for a hosted cluster because the control plane runs on the hosting cluster
+  - name: ocp4-api-server-request-timeout
+    rationale: Not applicable for a hosted cluster because the control plane runs on the hosting cluster
+  - name: ocp4-api-server-service-account-lookup
+    rationale: Not applicable for a hosted cluster because the control plane runs on the hosting cluster
+  - name: ocp4-api-server-service-account-public-key
+    rationale: Not applicable for a hosted cluster because the control plane runs on the hosting cluster
+  - name: ocp4-api-server-tls-cert
+    rationale: Not applicable for a hosted cluster because the control plane runs on the hosting cluster
+  - name: ocp4-api-server-tls-private-key
+    rationale: Not applicable for a hosted cluster because the control plane runs on the hosting cluster
+  - name: ocp4-controller-service-account-ca
+    rationale: Not applicable for a hosted cluster because the control plane runs on the hosting cluster
+  - name: ocp4-controller-service-account-private-key
+    rationale: Not applicable for a hosted cluster because the control plane runs on the hosting cluster
+  - name: ocp4-controller-use-service-account
+    rationale: Not applicable for a hosted cluster because the control plane runs on the hosting cluster
+  - name: ocp4-etcd-auto-tls
+    rationale: Not applicable for a hosted cluster because the control plane runs on the hosting cluster
+  - name: ocp4-etcd-cert-file
+    rationale: Not applicable for a hosted cluster because the control plane runs on the hosting cluster
+  - name: ocp4-etcd-client-cert-auth
+    rationale: Not applicable for a hosted cluster because the control plane runs on the hosting cluster
+  - name: ocp4-etcd-key-file
+    rationale: Not applicable for a hosted cluster because the control plane runs on the hosting cluster
+  - name: ocp4-etcd-peer-auto-tls
+    rationale: Not applicable for a hosted cluster because the control plane runs on the hosting cluster
+  - name: ocp4-etcd-peer-cert-file
+    rationale: Not applicable for a hosted cluster because the control plane runs on the hosting cluster
+  - name: ocp4-etcd-peer-client-cert-auth
+    rationale: Not applicable for a hosted cluster because the control plane runs on the hosting cluster
+  - name: ocp4-etcd-peer-key-file
+    rationale: Not applicable for a hosted cluster because the control plane runs on the hosting cluster
+  - name: ocp4-idp-is-configured
+    rationale: Not applicable for a hosted cluster because the control plane runs on the hosting cluster
+  - name: ocp4-kubelet-configure-tls-cert
+    rationale: Not applicable for a hosted cluster because the control plane runs on the hosting cluster
+  - name: ocp4-kubelet-configure-tls-key
+    rationale: Not applicable for a hosted cluster because the control plane runs on the hosting cluster
+  - name: ocp4-kubelet-disable-readonly-port
+    rationale: Not applicable for a hosted cluster because the control plane runs on the hosting cluster
+  - name: ocp4-ocp-api-server-audit-log-maxsize
+    rationale: Not applicable for a hosted cluster because the control plane runs on the hosting cluster
+  - name: ocp4-openshift-api-server-audit-log-path
+    rationale: Not applicable for a hosted cluster because the control plane runs on the hosting cluster
+----
+
+. Create the `ScanSettingBinding`. The platform scan uses `cis-hcp-tailored`. The node scan uses `ocp4-cis-node`.
++
+[source,yaml]
+----
+$ vi hcp-scansettingbinding.yaml
+
+apiVersion: compliance.openshift.io/v1alpha1
+kind: ScanSettingBinding
+metadata:
+  name: hcp-scansettingbinding
+  namespace: openshift-compliance
+profiles:
+  - name: cis-hcp-tailored
+    kind: TailoredProfile
+    apiGroup: compliance.openshift.io/v1alpha1
+  - name: ocp4-cis-node
+    kind: Profile
+    apiGroup: compliance.openshift.io/v1alpha1
+settingsRef:
+  name: hcp-scansetting
+  kind: ScanSetting
+  apiGroup: compliance.openshift.io/v1alpha1
+----
+
+. Apply the three files to the hosted cluster.
++
+[source,bash]
+----
+$ oc --kubeconfig=$HOME/my-hcp-cluster-kubeconfig apply -f hcp-scansetting.yaml
+$ oc --kubeconfig=$HOME/my-hcp-cluster-kubeconfig apply -f cis-hcp-tailored.yaml
+
+# Wait until the TailoredProfile is READY before applying the binding
+$ oc --kubeconfig=$HOME/my-hcp-cluster-kubeconfig get tailoredprofile -n openshift-compliance
+
+$ oc --kubeconfig=$HOME/my-hcp-cluster-kubeconfig apply -f hcp-scansettingbinding.yaml
+----
+
+. Confirm the scans complete.
++
+[source,bash]
+----
+$ oc --kubeconfig=$HOME/my-hcp-cluster-kubeconfig get compliancescan -n openshift-compliance
+----

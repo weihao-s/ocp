@@ -1,0 +1,217 @@
+== Red Hat Quay
+
+=== Installing the Quay Operator
+. In the OpenShift Container Platform web console, navigate to **Ecosystem** → **Software Catalog**.
+. Search for and select **Red Hat Quay**, then click **Install**.
+. Set the **Installation Mode** to **All namespaces on the cluster**.
+. Ensure the **Installed Namespace** is set to `openshift-operators`. This is the default namespace for operators installed in all namespaces. Installing into a single namespace disables the Quay monitoring component.
+. Ensure the **Update Channel** is set to **{quay_channel}** and the **Approval Strategy** is set to **Automatic**.
+. Click **Install**.
+. Verify the installation by navigating to the **Ecosystem** → **Installed Operators** page.
+. Ensure that **Red Hat Quay** is listed in the `openshift-operators` namespace with a status of **Succeeded**.
+
+NOTE: This section covers the **Quay Operator** on OpenShift (enterprise Quay). For the disconnected mirror registry (`mirror-registry` / Project Quay), see the Pre-Installation mirror registry docs under Disconnected Installation.
+
+=== Creating the Quay Registry
+. For Red Hat Quay to run on infra nodes, you will need to create a new namespace (`quay-enterprise`) with taints & tolerations annotated.
++
+[source,yaml]
+----
+$ vi quay-enterprise-namespace.yaml
+
+kind: Project
+apiVersion: project.openshift.io/v1
+metadata:
+  name: quay-enterprise
+  annotations:
+    openshift.io/node-selector: 'node-role.kubernetes.io/infra='
+    scheduler.alpha.kubernetes.io/defaultTolerations: >-
+      [{"operator": "Exists", "effect": "NoSchedule", "key":
+      "node-role.kubernetes.io/infra"}
+      ]
+----
++
+[source,bash]
+----
+$ oc create -f quay-enterprise-namespace.yaml
+project.project.openshift.io/quay-enterprise created
+----
+
+. Create a Secret named `quay-config-bundle-secret`, consisting of your S3 credentials and Quay configurations. Use *one* of the configurations below. With the Operator Managed option, set `objectstorage` to `managed: true` in the `QuayRegistry` (next step); with the other options keep it `managed: false`.
++
+[source,bash]
+----
+$ vi quay-config.yaml
+----
++
+Operator Managed (needs to have ODF installed in the cluster):
++
+[source,yaml]
+----
+SUPER_USERS:
+  - quayadmin
+FEATURE_USER_INITIALIZE: true
+BROWSER_API_CALLS_XHR_ONLY: false
+FEATURE_QUOTA_MANAGEMENT: true
+FEATURE_BUILD_SUPPORT: true
+FEATURE_PROXY_CACHE: true
+----
++
+Self-provisioned ODF S3:
++
+[source,yaml]
+----
+SUPER_USERS:
+  - quayadmin
+FEATURE_USER_INITIALIZE: true
+BROWSER_API_CALLS_XHR_ONLY: false
+FEATURE_QUOTA_MANAGEMENT: true
+FEATURE_BUILD_SUPPORT: true
+FEATURE_PROXY_CACHE: true
+DISTRIBUTED_STORAGE_CONFIG:
+  s3Storage:
+    - S3Storage
+    - host: s3.openshift-storage.svc
+      s3_access_key: <ACCESS_KEY>
+      s3_secret_key: <SECRET_KEY>
+      s3_bucket: <BUCKET_NAME>
+      storage_path: /datastorage/registry
+DISTRIBUTED_STORAGE_DEFAULT_LOCATIONS: []
+DISTRIBUTED_STORAGE_PREFERENCE:
+    - s3Storage
+----
++
+AWS:
++
+[source,yaml]
+----
+SUPER_USERS:
+  - quayadmin
+FEATURE_USER_INITIALIZE: true
+BROWSER_API_CALLS_XHR_ONLY: false
+FEATURE_QUOTA_MANAGEMENT: true
+FEATURE_BUILD_SUPPORT: true
+FEATURE_PROXY_CACHE: true
+DISTRIBUTED_STORAGE_CONFIG:
+  s3Storage:
+    - S3Storage
+    - host: s3.ap-southeast-1.amazonaws.com
+      s3_access_key: <ACCESS_KEY>
+      s3_secret_key: <SECRET_KEY>
+      s3_bucket: <BUCKET_NAME>
+      storage_path: /datastorage/registry
+DISTRIBUTED_STORAGE_DEFAULT_LOCATIONS: []
+DISTRIBUTED_STORAGE_PREFERENCE:
+    - s3Storage
+----
++
+Insecure S3:
++
+[source,yaml]
+----
+SUPER_USERS:
+  - quayadmin
+FEATURE_USER_INITIALIZE: true
+BROWSER_API_CALLS_XHR_ONLY: false
+FEATURE_QUOTA_MANAGEMENT: true
+FEATURE_BUILD_SUPPORT: true
+FEATURE_PROXY_CACHE: true
+DISTRIBUTED_STORAGE_CONFIG:
+  default:
+    - RHOCSStorage
+    - access_key: <ACCESS_KEY>
+      bucket_name: <BUCKET_NAME>
+      hostname: s3.openshift-storage.svc.cluster.local
+      is_secure: false
+      port: "80"
+      secret_key: <SECRET_KEY>
+      storage_path: /datastorage/registry
+DISTRIBUTED_STORAGE_DEFAULT_LOCATIONS: []
+DISTRIBUTED_STORAGE_PREFERENCE:
+  - default
+----
++
+[source,bash]
+----
+$ oc create secret generic -n quay-enterprise --from-file config.yaml=./quay-config.yaml quay-config-bundle-secret
+secret/quay-config-bundle-secret created
+----
+
+. Create the Quay instance.
++
+[source,yaml]
+----
+$ vi quay-registry.yaml
+
+apiVersion: quay.redhat.com/v1
+kind: QuayRegistry
+metadata:
+  name: quay-registry
+  namespace: quay-enterprise
+spec:
+  components:
+    - managed: true
+      kind: clair
+      overrides:
+        volumeSize: 100Gi
+    - managed: true
+      kind: postgres
+      overrides:
+        volumeSize: 100Gi
+    - managed: false
+      kind: objectstorage
+    - managed: true
+      kind: redis
+    - managed: true
+      kind: horizontalpodautoscaler
+    - managed: true
+      kind: route
+    - managed: true
+      kind: mirror
+    - managed: true
+      kind: monitoring
+    - managed: true
+      kind: tls
+    - managed: true
+      kind: quay
+    - managed: true
+      kind: clairpostgres
+  configBundleSecret: quay-config-bundle-secret
+----
++
+[source,bash]
+----
+$ oc apply -f quay-registry.yaml
+quayregistry.quay.redhat.com/quay-registry created
+----
+
+. Verify the new changes.
++
+[source,bash]
+----
+$ oc get pods -n quay-enterprise -o wide
+----
+
+. Describe the Quay Instance to view the registry endpoint.
++
+[source,bash,subs="attributes+"]
+----
+$ oc describe QuayRegistry quay-registry -n quay-enterprise
+
+...
+  Current Version:                   v3.x.x
+  Registry Endpoint:                 https://quay-registry-quay-quay-enterprise.apps.{ocp_name}.{ocp_domain}
+----
++
+NOTE: The Quay config editor was removed in Red Hat Quay 3.10. Change the configuration by updating `quay-config-bundle-secret`.
+
+. Create the first superuser (`quayadmin`, listed in `SUPER_USERS`). `FEATURE_USER_INITIALIZE` allows this API call only while the registry has no users.
++
+[source,bash,subs="attributes+"]
+----
+$ curl -X POST -k https://quay-registry-quay-quay-enterprise.apps.{ocp_name}.{ocp_domain}/api/v1/user/initialize \
+  --header 'Content-Type: application/json' \
+  --data '{ "username": "quayadmin", "password":"<password>", "email": "quayadmin@example.com", "access_token": true}'
+----
+
+. In a disconnected environment, the Clair updaters cannot reach the internet. Export the vulnerability data with `clairctl` on a connected host and import it into Clair, as described in the Red Hat Quay documentation for Clair in disconnected environments.

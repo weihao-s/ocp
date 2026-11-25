@@ -1,0 +1,152 @@
+== Load Balancer (HAProxy)
+An external Layer 4 load balancer is required to manage traffic for the OpenShift Ingress (`*.apps`), the OpenShift API, and the OpenShift Internal API (`api-int`) endpoints.
+
+**HAProxy** will be used to fulfill this requirement. The following steps demonstrate how to configure the `HAProxy` service.
+
+[NOTE]
+====
+While this guide focuses on **HAProxy**, you may substitute it with any load balancing solution (e.g., F5 or NGINX) provided it supports **Layer 4 (TCP) Passthrough**. The load balancer must forward SSL traffic without termination to allow the cluster nodes to manage their own SSL handshakes.
+====
+
+. On your HAProxy node, install and start the `HAProxy` service.
++
+[source,bash]
+----
+$ sudo dnf install haproxy
+$ sudo systemctl enable --now haproxy
+----
+
+. Enable the `haproxy_connect_any` SELinux boolean to allow HAProxy to establish network connections and relay traffic to the OpenShift backend endpoints.
++
+[source,bash]
+----
+$ sudo setsebool -P haproxy_connect_any on
+
+$ getsebool haproxy_connect_any
+haproxy_connect_any --> on
+----
+
+. Configure the firewall to allow traffic for the OpenShift API, Machine Config server, and application ingress.
++
+[source,bash]
+----
+$ sudo firewall-cmd --add-port={80,443,6443,22623}/tcp --permanent 
+$ sudo firewall-cmd --reload
+----
+
+. Backup the original HAProxy configuration file.
++
+[source,bash]
+----
+$ cp /etc/haproxy/haproxy.cfg /etc/haproxy/haproxy.cfg-bak
+----
+
+. Configure the `/etc/haproxy/haproxy.cfg` file to match your cluster requirements. Refer to the example below.
++
+IMPORTANT: If your environment uses segregated load balancers (e.g., splitting traffic between external, internal, and wildcard ingress), adjust the frontend and backend definitions accordingly.
++
+[source,bash,subs="attributes+"]
+----
+$ vi /etc/haproxy/haproxy.cfg
+
+global
+  log       127.0.0.1 local2
+  pidfile   /var/run/haproxy.pid
+  maxconn   4000
+  daemon
+defaults
+  mode                  http
+  log                   global
+  option                dontlognull
+  option http-server-close
+  option                redispatch
+  retries               3
+  timeout http-request  10s
+  timeout queue         1m
+  timeout connect       10s
+  timeout client        1m
+  timeout server        1m
+  timeout http-keep-alive 10s
+  timeout check         10s
+  maxconn               3000
+
+listen stats
+    bind localhost:9000
+    mode http
+    stats enable
+    stats uri /
+
+listen api-server-6443
+  bind *:6443
+  mode tcp
+  balance source
+  server bootstrap bootstrap.{ocp_name}.{ocp_domain}:6443 check inter 1s
+  server master1 master1.{ocp_name}.{ocp_domain}:6443 check inter 1s
+  server master2 master2.{ocp_name}.{ocp_domain}:6443 check inter 1s
+  server master3 master3.{ocp_name}.{ocp_domain}:6443 check inter 1s
+
+listen machine-config-server-22623
+  bind *:22623
+  mode tcp
+  balance source
+  server bootstrap bootstrap.{ocp_name}.{ocp_domain}:22623 check inter 1s
+  server master1 master1.{ocp_name}.{ocp_domain}:22623 check inter 1s
+  server master2 master2.{ocp_name}.{ocp_domain}:22623 check inter 1s
+  server master3 master3.{ocp_name}.{ocp_domain}:22623 check inter 1s
+
+listen ingress-router-443
+  bind *:443
+  mode tcp
+  balance source
+  server worker1 worker1.{ocp_name}.{ocp_domain}:443 check inter 1s
+  server worker2 worker2.{ocp_name}.{ocp_domain}:443 check inter 1s
+
+listen ingress-router-80
+  bind *:80
+  mode tcp
+  balance source
+  server worker1 worker1.{ocp_name}.{ocp_domain}:80 check inter 1s
+  server worker2 worker2.{ocp_name}.{ocp_domain}:80 check inter 1s
+----
++
+NOTE: The `bootstrap` entries apply to User-Provisioned Infrastructure (UPI) only. Remove them after the bootstrap process completes. Replace the `master` and `worker` host names with the nodes listed in the Cluster Overview.
+
+. Check for any syntax errors in the configuration file.
++
+[source,bash]
+----
+$ haproxy -c -f /etc/haproxy/haproxy.cfg
+Configuration file is valid
+----
+
+. Restart and verify that the `haproxy` service is running with the new changes.
++
+[source,bash]
+----
+$ sudo systemctl restart haproxy
+
+$ systemctl status haproxy
+● haproxy.service - HAProxy Load Balancer
+     Loaded: loaded (/usr/lib/systemd/system/haproxy.service; enabled; preset: disabled)
+     Active: active (running) since Thu 2026-01-01 00:00:00 UTC; 1min ago
+    Process: 1001 ExecStartPre=/usr/sbin/haproxy -f $CONFIG -f $CFGDIR -c -q $OPTIONS (code=exited, status=0/SUCCESS)
+   Main PID: 1002 (haproxy)
+     Status: "Ready."
+      Tasks: 3 (limit: 22384)
+     Memory: 7.0M
+        CPU: 500ms
+     CGroup: /system.slice/haproxy.service
+             ├─1002 /usr/sbin/haproxy -Ws -f /etc/haproxy/haproxy.cfg -f /etc/haproxy/conf.d -p /run/haproxy.pid
+             └─1003 /usr/sbin/haproxy -Ws -f /etc/haproxy/haproxy.cfg -f /etc/haproxy/conf.d -p /run/haproxy.pid
+----
+
+. Verify that HAProxy is listening for incoming traffic on ports `80`, `443`, `6443`, and `22623`.
++
+[source,bash]
+----
+$ sudo ss -tlnp | grep haproxy | grep -E '80|443|6443|22623'
+LISTEN 0      4096         0.0.0.0:443        0.0.0.0:* users:(("haproxy",pid=1003,fd=7),("haproxy",pid=1002,fd=7))
+LISTEN 0      4096         0.0.0.0:22623      0.0.0.0:* users:(("haproxy",pid=1003,fd=9),("haproxy",pid=1002,fd=9))
+LISTEN 0      4096         0.0.0.0:6443       0.0.0.0:* users:(("haproxy",pid=1003,fd=8),("haproxy",pid=1002,fd=8))
+LISTEN 0      4096         0.0.0.0:80         0.0.0.0:* users:(("haproxy",pid=1003,fd=6),("haproxy",pid=1002,fd=6))
+----

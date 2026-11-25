@@ -1,0 +1,263 @@
+== etcd
+=== About etcd
+etcd is a consistent, distributed key-value store that stores small amounts of data across a cluster of machines that can fit entirely in memory. As the core component of many projects, etcd is also the primary data store for Kubernetes, which is the standard system for container orchestration.
+
+=== etcd Backup
+You can automatically create automated recurring backups of etcd on a periodic basis by following the steps below.
+
+. Create the `ocp-etcd-backup` namespace, with the `ocp-etcd-backup-sa` ServiceAccount and appropriate permissions.
++
+[source,bash]
+----
+$ vi etcd-backup.yaml
+
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ocp-etcd-backup
+spec: {}
+---
+kind: ServiceAccount
+apiVersion: v1
+metadata:
+  name: ocp-etcd-backup-sa
+  namespace: ocp-etcd-backup
+  labels:
+    app: openshift-backup
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: cluster-etcd-backup
+rules:
+- apiGroups: [""]
+  resources:
+    - "nodes"
+  verbs: ["get", "list"]
+- apiGroups: [""]
+  resources:
+    - "pods"
+    - "pods/log"
+    - "pods/attach"
+  verbs: ["get", "list", "create", "delete", "watch"]
+- apiGroups: [""]
+  resources:
+    - "namespaces"
+  verbs: ["get", "list", "create"]
+---
+kind: ClusterRoleBinding
+apiVersion: rbac.authorization.k8s.io/v1
+metadata:
+  name: ocp-etcd-backup-binding
+  labels:
+    app: openshift-backup
+subjects:
+  - kind: ServiceAccount
+    name: ocp-etcd-backup-sa
+    namespace: ocp-etcd-backup
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: cluster-etcd-backup
+----
++
+[source,bash]
+----
+$ oc apply -f etcd-backup.yaml 
+
+namespace/ocp-etcd-backup created
+serviceaccount/ocp-etcd-backup-sa created
+clusterrole.rbac.authorization.k8s.io/cluster-etcd-backup created
+clusterrolebinding.rbac.authorization.k8s.io/ocp-etcd-backup-binding created
+----
+
+. Grant `privileged` SecurityContextConstraints to `ocp-etcd-backup-sa` ServiceAccount.
++
+[source,bash]
+----
+$ oc adm policy add-scc-to-user privileged -z ocp-etcd-backup-sa -n ocp-etcd-backup
+clusterrole.rbac.authorization.k8s.io/system:openshift:scc:privileged added: "ocp-etcd-backup-sa"
+----
+
+. Create a `CronJob` to automate the etcd backup process everyday at `02:00AM (GMT +8)`.
++
+[IMPORTANT]
+====
+The etcd backup `CronJob` is configured to store backup data on an NFS share to ensure easier access for recovery.
+
+Provide the `nfs-server-IP` and `shared-path` values specified in the `CronJob`.
+
+Alternatively, you may use dynamically provisioned storage to maintain the backup data in a secure external location.
+====
++
+[source,yaml]
+----
+$ vi etcd-backup-cronjob.yaml
+
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: openshift-backup
+  namespace: ocp-etcd-backup
+  labels:
+    app: openshift-backup
+spec:
+  schedule: "0 18 * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 5
+  failedJobsHistoryLimit: 5
+  jobTemplate:
+    spec:
+      template:
+        metadata:
+          labels:
+            app: openshift-backup
+        spec:
+          serviceAccountName: ocp-etcd-backup-sa
+          restartPolicy: Never
+          activeDeadlineSeconds: 500
+          containers:
+            - name: backup
+              image: registry.redhat.io/openshift4/ose-cli:latest
+              command:
+                - /bin/bash
+                - -c
+                - |
+                  set -e
+                  MASTER_NODE=$(oc get no -l node-role.kubernetes.io/master= --no-headers -o name | head -n 1)
+                  echo "Starting backup on $MASTER_NODE"
+                  oc debug $MASTER_NODE --to-namespace=ocp-etcd-backup -- bash -c \
+                  "chroot /host mkdir -p /root/backup && \
+                  (chroot /host mountpoint -q /root/backup || chroot /host mount -t nfs <nfs-server-IP>:<shared-path> /root/backup) && \
+                  chroot /host mkdir -p /root/backup/etcd && \
+                  chroot /host /usr/local/bin/cluster-backup.sh /root/backup/etcd && \
+                  chroot /host find /root/backup/etcd/ -type f -mtime +7 -delete && \
+                  chroot /host umount /root/backup"
+----
++
+NOTE: Backups are written to the `etcd` subdirectory of the NFS share, and backups older than 7 days are deleted. Adjust `-mtime +7` to your retention policy. The share is unmounted after each run.
++
+[source,bash]
+----
+$ oc apply -f etcd-backup-cronjob.yaml
+cronjob.batch/openshift-backup created
+----
+
+. To verify that the `CronJob` works as intended, manually trigger a `Job` from the `CronJob`.
++
+[source,bash]
+----
+$ oc create job backup --from=cronjob/openshift-backup -n ocp-etcd-backup
+job.batch/backup created
+----
+
+. Verify that the job completed, then check the backup files on the NFS share.
++
+[source,bash]
+----
+$ oc get jobs,pods -n ocp-etcd-backup
+$ oc logs -n ocp-etcd-backup job/backup
+
+# On the NFS server
+$ ls <shared-path>/etcd
+snapshot_<datetimestamp>.db  static_kuberesources_<datetimestamp>.tar.gz
+----
+
+=== etcd Encryption
+By default, etcd data is not encrypted in OpenShift Container Platform. You can enable etcd encryption for your cluster to provide an additional layer of data security.
+
+The following encryption types are supported for encrypting etcd data in OpenShift Container Platform:
+
+* `AES-CBC`: Uses AES-CBC with PKCS#7 padding and a 32 byte key to perform the encryption. The encryption keys are rotated weekly.
+* `AES-GCM`: Uses AES-GCM with a random nonce and a 32 byte key to perform the encryption. The encryption keys are rotated weekly.
+
+You may perform the following steps to encrypt the etcd database with either AES-GCM or AES-CBC encryption. 
+
+. Modify the `APIServer` object and set the `spec.encryption.type` field to `aesgcm` or `aescbc`.
++
+[source,bash]
+----
+$ oc patch apiserver cluster --type=merge -p '{"spec":{"encryption":{"type":"aesgcm"}}}'
+apiserver.config.openshift.io/cluster patched
+----
+
+. Monitor the encryption progress.
++
+[source,bash]
+----
+$ for res in openshiftapiserver kubeapiserver authentication.operator.openshift.io; do echo "--- $res ---"; oc get $res -o=jsonpath='{range .items[0].status.conditions[?(@.type=="Encrypted")]}{.reason}{"\n"}{.message}{"\n"}{end}'; echo ""; done
+
+--- openshiftapiserver ---
+EncryptionInProgress
+Resource routes.route.openshift.io is not encrypted
+
+--- kubeapiserver ---
+EncryptionInProgress
+Resource secrets is not encrypted
+
+--- authentication.operator.openshift.io ---
+EncryptionInProgress
+Resource oauthaccesstokens.oauth.openshift.io is not encrypted
+----
+
+. Verify that etcd encryption is successful. It can take 20 minutes or longer for this process to complete, depending on the size of the etcd database.
++
+[source,bash]
+----
+--- openshiftapiserver ---
+EncryptionCompleted
+All resources encrypted: routes.route.openshift.io
+
+--- kubeapiserver ---
+EncryptionCompleted
+All resources encrypted: secrets, configmaps
+
+--- authentication.operator.openshift.io ---
+EncryptionCompleted
+All resources encrypted: oauthaccesstokens.oauth.openshift.io, oauthauthorizetokens.oauth.openshift.io
+----
+
+=== etcd Audit Log Profiles
+Audit log profiles define how requests sent to the OpenShift, Kubernetes, and OAuth API servers are being logged.
+
+For the full list of available audit log policy profiles, refer to the link:https://docs.redhat.com/en/documentation/openshift_container_platform/{ocp_version}/html/security_and_compliance/audit-log-policy-config[documentation].
+
+You can configure the `APIServer` resource to apply these profiles to ensure all relevant API traffic is captured according to your security requirements.
+
+. Configure the audit log policy to use when logging requests that come to the API servers.
++
+[source,bash]
+----
+$ oc patch apiserver cluster --type=merge -p '{"spec":{"audit":{"profile":"WriteRequestBodies"}}}'
+apiserver.config.openshift.io/cluster patched
+----
+
+. Verify that a new revision of the Kubernetes API server pods is rolled out.
++
+[source,bash]
+----
+$ oc get kubeapiserver -o=jsonpath='{range .items[0].status.conditions[?(@.type=="NodeInstallerProgressing")]}{.reason}{"\n"}{.message}{"\n"}'
+
+3 nodes are at revision 11; 0 nodes have achieved new revision 12
+----
+
+. It can take several minutes for all nodes to update to the new revision.
++
+[source,bash]
+----
+AllNodesAtLatestRevision
+3 nodes are at revision 12 
+----
+
+=== etcd Audit Log Forwarding
+By default, the OpenShift Logging operator collects infrastructure and application logs. However, it does not include audit logs by default, as these may contain sensitive security information. 
+
+Audit log collection is configured in the `ClusterLogForwarder` in the Cluster Logging section, which includes the `audit` input and the `collect-audit-logs` cluster role for the `collector` service account. Complete the Cluster Logging section, then verify that audit logs are forwarded.
+
+. Verify that the `ClusterLogForwarder` pipeline includes the `audit` input.
++
+[source,bash]
+----
+$ oc get clusterlogforwarder.observability.openshift.io -n openshift-logging -o yaml | grep -A5 inputRefs
+----

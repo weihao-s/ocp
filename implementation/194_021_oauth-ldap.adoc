@@ -1,0 +1,284 @@
+== LDAP
+Configure the `ldap` identity provider to validate user names and passwords against an LDAPv3 server, using simple bind authentication.
+
+. Create a `Secret` object that contains the `bindPassword` field.
++
+[source,yaml]
+----
+$ vi oauth-ldap-secret.yaml
+
+apiVersion: v1
+kind: Secret
+metadata:
+  name: ldap-secret
+  namespace: openshift-config
+type: Opaque
+data:
+  bindPassword: <base64_encoded_bind_password>
+----
++
+NOTE: Encode the bind password with `echo -n '<bind-password>' | base64`.
+
+. Define an OpenShift Container Platform `ConfigMap` object containing the certificate authority by using the following command. The certificate authority must be stored in the `ca.crt` key of the `ConfigMap` object.
++
+[source,yaml]
+----
+$ vi oauth-ldap-ca.yaml
+
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ldap-ca
+  namespace: openshift-config
+data:
+  ca.crt: |
+    -----BEGIN CERTIFICATE-----
+    <LDAP CA HERE>
+    -----END CERTIFICATE-----
+----
+
+. Create the `OAuth` configuration file to define the LDAP identity provider. The `identityProviders` list replaces the existing list, so keep the HTPasswd provider in it. Otherwise the `admin` user from the HTPasswd section loses access.
++
+[source,yaml]
+----
+$ vi oauth-ldap.yaml
+
+apiVersion: config.openshift.io/v1
+kind: OAuth
+metadata:
+  name: cluster
+spec:
+  identityProviders:
+  - htpasswd:
+      fileData:
+        name: htpasswd
+    mappingMethod: claim
+    name: htpasswd
+    type: HTPasswd
+  - ldap:
+      attributes:
+        email:
+        - mail
+        id:
+        - sAMAccountName
+        name:
+        - cn
+        preferredUsername:
+        - sAMAccountName
+      bindDN: CN=<bind-user>,OU=<service-accounts-ou>,DC=example,DC=com
+      bindPassword:
+        name: ldap-secret
+      ca:
+        name: ldap-ca
+      insecure: false
+      url: ldaps://ldaps.example.com/DC=example,DC=com?sAMAccountName?sub?(objectClass=*)
+    mappingMethod: claim
+    name: ldap
+    type: LDAP
+----
+
+. Create the files to configure the `LDAP` identity provider.
++
+[source,bash]
+----
+$ oc apply -f oauth-ldap-secret.yaml
+secret/ldap-secret created
+
+$ oc apply -f oauth-ldap-ca.yaml
+configmap/ldap-ca created
+
+$ oc apply -f oauth-ldap.yaml
+oauth.config.openshift.io/cluster configured
+----
+
+== Automatically syncing LDAP groups
+You can automatically sync LDAP groups on a periodic basis by following the steps below.
+
+. Create the `ldap-sync` namespace, with the `ldap-group-syncer` ServiceAccount and appropriate permissions.
++
+[source,yaml]
+----
+$ vi ldap-sync.yaml
+
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ldap-sync
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ldap-group-syncer
+  namespace: ldap-sync
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: ldap-group-syncer
+rules:
+  - apiGroups:
+      - user.openshift.io
+    resources:
+      - groups
+    verbs:
+      - get
+      - list
+      - create
+      - update
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: ldap-group-syncer
+subjects:
+  - kind: ServiceAccount
+    name: ldap-group-syncer
+    namespace: ldap-sync
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: ldap-group-syncer
+----
++
+[source,bash]
+----
+$ oc apply -f ldap-sync.yaml
+
+namespace/ldap-sync created
+serviceaccount/ldap-group-syncer created
+clusterrole.rbac.authorization.k8s.io/ldap-group-syncer created
+clusterrolebinding.rbac.authorization.k8s.io/ldap-group-syncer created
+----
+
+. Create the LDAP bind `Secret` and CA `ConfigMap` in the `ldap-sync` namespace for use by the CronJob.
++
+[source,bash]
+----
+$ oc create secret generic ldap-secret --from-literal=bindPassword=<bind_password> -n ldap-sync
+secret/ldap-secret created
+
+$ oc create configmap ldap-ca --from-file=ca.crt=<path_to_ca.crt> -n ldap-sync
+configmap/ldap-ca created
+----
+
+. Create a `ConfigMap` that contains the specific logic for how OpenShift should map LDAP groups and users.
++
+[source,yaml]
+----
+$ vi ldap-sync-config-map.yaml
+
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ldap-group-syncer
+  namespace: ldap-sync
+data:
+  sync.yaml: |                                 
+    kind: LDAPSyncConfig
+    apiVersion: v1
+    url: ldaps://ldaps.example.com:636
+    insecure: false
+    bindDN: cn=admin,dc=example,dc=com         
+    bindPassword:
+      file: "/etc/secrets/bindPassword"
+    ca: /etc/ldap-ca/ca.crt
+    rfc2307:                                   
+      groupsQuery:
+        baseDN: "ou=groups,dc=example,dc=com"  
+        scope: sub
+        filter: "(objectClass=groupOfMembers)"
+        derefAliases: never
+        pageSize: 0
+      groupUIDAttribute: dn
+      groupNameAttributes: [ cn ]
+      groupMembershipAttributes: [ member ]
+      usersQuery:
+        baseDN: "ou=users,dc=example,dc=com"   
+        scope: sub
+        derefAliases: never
+        pageSize: 0
+      userUIDAttribute: dn
+      userNameAttributes: [ uid ]
+      tolerateMemberNotFoundErrors: false
+      tolerateMemberOutOfScopeErrors: false
+----
++
+[source,bash]
+----
+$ oc apply -f ldap-sync-config-map.yaml
+configmap/ldap-group-syncer created
+----
+
+. Create a `CronJob` to automate the synchronization process every 30 minutes.
++
+[source,yaml]
+----
+$ vi ldap-sync-cronjob.yaml
+
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: ldap-group-syncer
+  namespace: ldap-sync
+spec:                                                                                
+  schedule: "*/30 * * * *"                                                           
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      ttlSecondsAfterFinished: 1800                                                  
+      template:
+        spec:
+          containers:
+            - name: ldap-group-sync
+              image: "registry.redhat.io/openshift4/ose-cli:latest"
+              command:
+                - "/bin/bash"
+                - "-c"
+                - "oc adm groups sync --sync-config=/etc/config/sync.yaml --confirm" 
+              volumeMounts:
+                - mountPath: "/etc/config"
+                  name: "ldap-sync-volume"
+                - mountPath: "/etc/secrets"
+                  name: "ldap-bind-password"
+                - mountPath: "/etc/ldap-ca"
+                  name: "ldap-ca"
+          volumes:
+            - name: "ldap-sync-volume"
+              configMap:
+                name: "ldap-group-syncer"
+            - name: "ldap-bind-password"
+              secret:
+                secretName: "ldap-secret"                                            
+            - name: "ldap-ca"
+              configMap:
+                name: "ldap-ca"                                                
+          restartPolicy: "Never"
+          terminationGracePeriodSeconds: 30
+          activeDeadlineSeconds: 500
+          dnsPolicy: "ClusterFirst"
+          serviceAccountName: "ldap-group-syncer"
+----
++
+[source,bash]
+----
+$ oc apply -f ldap-sync-cronjob.yaml
+cronjob.batch/ldap-group-syncer created
+----
+
+. Run the group sync once and verify that the LDAP groups are created.
++
+[source,bash]
+----
+$ oc create job ldap-group-syncer-manual --from=cronjob/ldap-group-syncer -n ldap-sync
+$ oc logs -n ldap-sync job/ldap-group-syncer-manual
+$ oc get groups
+----
+
+. Verify that an LDAP user can log in.
++
+[source,bash,subs="attributes+"]
+----
+$ oc login -u <ldap-user> https://api.{ocp_name}.{ocp_domain}:6443
+----

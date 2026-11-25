@@ -1,0 +1,57 @@
+== Pre-Installation
+
+=== About Disconnected Installation
+An OpenShift disconnected installation is required to deploy clusters in secure, air-gapped, or restricted environments with no direct internet access, not even through a proxy. This approach ensures that the entire installation process, and subsequent cluster and operator version upgrades, are managed entirely through a local, private registry.
+
+include::192_010_rpm-source.adoc[leveloffset=+1]
+
+=== Prerequisites for OpenShift Installation
+The following prerequisites must be met before starting an OpenShift installation using the Agent-Based Installation (ABI) method.
+
+* *DNS*: Required for forward and reverse name resolution of all cluster endpoints and nodes.
+* *NTP*: Essential for time synchronization; significant clock skew will cause installation and certificate validation failures.
+* *Load Balancer*: Required to distribute traffic for the OpenShift API and application ingress. *Required only if you're using an external L4 SSL load balancer.*
+
+The following prerequisites must be completed prior to installation, as this information is required for the `agent-config` installation process at a later stage:
+
+* Configuring the network infrastructure
+* Collecting the NIC MAC addresses of the bare-metal machines or VMs
+* Determining the hostnames and IP addresses
+
+[IMPORTANT]
+====
+Depending on your cluster design, these services can either reside on a single "helper" node or be distributed across dedicated infrastructure nodes.
+
+Ensure these components are configured according to your specific cluster architecture.
+====
+
+include::192_020_dns.adoc[leveloffset=+2]
+
+include::192_030_ntp.adoc[leveloffset=+2]
+
+ifeval::["{load_balancer}" == "haproxy"]
+include::192_040_haproxy.adoc[leveloffset=+2]
+
+include::192_041_haproxy-keepalived.adoc[leveloffset=+2]
+endif::[]
+
+ifeval::["{load_balancer}" == "nginx"]
+include::192_045_nginx.adoc[leveloffset=+2]
+
+include::192_046_keepalived.adoc[leveloffset=+2]
+endif::[]
+
+include::192_050_podman-storage.adoc[leveloffset=+1]
+
+ifdef::registry_ha[]
+include::192_061_mirror-registry-ha.adoc[leveloffset=+1]
+endif::[]
+ifndef::registry_ha[]
+include::192_060_mirror-registry.adoc[leveloffset=+1]
+endif::[]
+
+include::192_070_mirroring-images.adoc[leveloffset=+1]
+
+include::192_080_bastion.adoc[leveloffset=+1]
+
+include::192_090_ssh-connectivity.adoc[leveloffset=+1]

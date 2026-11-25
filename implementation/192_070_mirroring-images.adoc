@@ -1,0 +1,463 @@
+== Mirroring OpenShift Images to the Mirror Registry
+IMPORTANT: The steps for this section should be performed on a mirror host with internet connectivity.
+
+NOTE: The final upload steps (from transferring the archive onwards) are performed on the mirror registry server.
+
+=== About oc-mirror plugin v2
+You can run your cluster in a disconnected environment if you install the cluster from a mirrored set of OpenShift Container Platform container images in a private registry. This registry must be running whenever your cluster is running.
+
+Use the `oc-mirror` plugin v2 to transfer images to a mirror registry within your disconnected environment. To download the required images from the official Red Hat registries, you must run oc-mirror plugin v2 from a host with internet connectivity.
+
+=== Setup the Mirror Host
+. Download the following resources from the https://console.redhat.com/openshift/downloads[Red Hat Hybrid Cloud Console] onto the mirror host.
++
+* OpenShift Client `(oc) mirror` plugin
+* Pull Secret
+
+. Install the `oc-mirror` plugin.
++
+[source,bash,subs="attributes+"]
+----
+$ tar -xvzf oc-mirror.tar.gz
+$ sudo cp oc-mirror /usr/local/bin
+$ sudo chmod +x /usr/local/bin/oc-mirror
+
+$ oc-mirror version
+Client Version: version.Info{Major:"", Minor:"", GitVersion:"{ocp_version}.0-202510071551.p2.g0c70491.assembly.stream.el9-
+0c70491", GitCommit:"0c70491887c3c68191844a8ec80f2bde7b255723", GitTreeState:"clean", BuildDate:"2025-10-07T16:11:31Z",
+GoVersion:"go1.22.12 (Red Hat 1.22.12-3.el8_10) X:strictfipsruntime", Compiler:"gc", Platform:"linux/amd64"}
+----
+
+. The pull secret provides the authentication required to access Red Hat registries for OpenShift images. Save this secret as a JSON file in `~/.docker/config.json`.
++
+[source,bash]
+----
+# Install jq if not already present
+$ sudo dnf install jq
+
+# Ensure the directory exists and format the pull secret
+$ mkdir -pv ~/.docker
+$ cat pull-secret | jq . > ~/.docker/config.json
+----
+
+=== Viewing OpenShift Platform Releases and Operator Catalogs
+Before mirroring, you can verify the available OpenShift versions and Operator catalogs for {ocp_version}.
+
+. To view the list of available OpenShift {ocp_version} releases in a specific channel, run the following command.
++
+[source,bash,subs="attributes+"]
+----
+$ oc-mirror list releases --version={ocp_version} --channel=stable-{ocp_version}
+
+...
+{ocp_version}.x
+{ocp_version}.x
+{ocp_version}.x
+{ocp_version}.x
+{ocp_version}.x
+...
+----
+
+. To view the list of available Operator catalogs for OpenShift {ocp_version}, run the following command.
++
+[source,bash,subs="attributes+"]
+----
+$ oc-mirror list operators --catalogs --version={ocp_version}
+
+Available OpenShift OperatorHub catalogs:
+OpenShift {ocp_version}:
+registry.redhat.io/redhat/redhat-operator-index:v{ocp_version}
+registry.redhat.io/redhat/certified-operator-index:v{ocp_version}
+registry.redhat.io/redhat/community-operator-index:v{ocp_version}
+registry.redhat.io/redhat/redhat-marketplace-index:v{ocp_version}
+----
+
+. To view the list of available Operators in a specified catalog, run the following command.
++
+[source,bash,subs="attributes+"]
+----
+$ oc-mirror list operators --catalog=registry.redhat.io/redhat/redhat-operator-index:v{ocp_version}
+
+NAME                                            DISPLAY NAME  DEFAULT CHANNEL
+3scale-operator                                               threescale-2.16
+advanced-cluster-management                                   release-2.16
+amq-broker-rhel8                                              7.12.x
+amq-broker-rhel9                                              7.14.x
+amq-streams                                                   stable
+amq-streams-console                                           stable
+amq-streams-proxy                                             stable
+amq7-interconnect-operator                                    1.10.x
+ansible-automation-platform-operator                          stable-2.6
+ansible-cloud-addons-operator                                 stable-2.5-cluster-scoped
+apicast-operator                                              threescale-2.16
+apicurio-registry-3                                           3.x
+authorino-operator                                            stable
+aws-efs-csi-driver-operator                                   stable
+aws-load-balancer-operator                                    stable-v1
+bamoe-businessautomation-operator                             8.x-stable
+bamoe-kogito-operator                                         8.x
+bpfman-operator                                               stable
+businessautomation-operator                                   stable
+cephcsi-operator                                              stable-4.21
+cincinnati-operator                                           v1
+cli-manager                                                   tech-preview
+cluster-kube-descheduler-operator                             stable
+cluster-logging                                               stable-6.5
+cluster-observability-operator                                stable
+clusterresourceoverride                                       stable
+compliance-operator                                           stable
+container-security-operator                                   stable-3.16
+costmanagement-metrics-operator                               stable
+cryostat-operator                                             stable
+datagrid                                                      stable
+deployment-validation-operator                                alpha
+devspaces                                                     stable
+devworkspace-operator                                         fast
+dns-operator                                                  stable
+dpu-network-operator                                          stable
+eap                                                           stable
+exploit-iq-operator                                           pre-ga
+external-dns-operator                                         stable-v1
+fence-agents-remediation                                      stable
+file-integrity-operator                                       stable
+gatekeeper-operator-product                                   stable
+gcp-filestore-csi-driver-operator                             stable
+ingress-node-firewall                                         stable
+job-set                                                       stable-v1.0
+jws-operator                                                  alpha
+kernel-module-management                                      stable
+kernel-module-management-hub                                  stable
+kiali-ossm                                                    stable
+kubernetes-nmstate-operator                                   stable
+kubevirt-hyperconverged                                       stable
+kueue-operator                                                stable-v1.3
+leader-worker-set                                             stable-v1.0
+lifecycle-agent                                               stable
+lightspeed-operator                                           stable
+limitador-operator                                            stable
+local-storage-operator                                        stable
+logic-operator                                                stable
+logic-operator-rhel8                                          alpha
+loki-operator                                                 stable-6.5
+lvms-operator                                                 stable-4.21
+machine-deletion-remediation                                  stable
+mcg-operator                                                  stable-4.21
+mcp-gateway                                                   preview
+metallb-operator                                              stable
+model-validation-operator                                     tech-preview
+mta-operator                                                  stable-v8.1
+mtr-operator                                                  alpha
+mtv-operator                                                  release-v2.11
+multiarch-tuning-operator                                     stable
+multicluster-engine                                           stable-2.11
+multicluster-global-hub-operator-rh                           release-1.7
+netobserv-operator                                            stable
+nfd                                                           stable
+node-healthcheck-operator                                     stable
+node-maintenance-operator                                     stable
+node-observability-operator                                   alpha
+numaresources-operator                                        4.21
+o-cloud-manager                                               stable
+ocs-client-operator                                           stable-4.21
+ocs-operator                                                  stable-4.21
+odf-csi-addons-operator                                       stable-4.21
+odf-dependencies                                              stable-4.21
+odf-external-snapshotter-operator                             stable-4.21
+odf-multicluster-orchestrator                                 stable-4.21
+odf-operator                                                  stable-4.21
+odf-prometheus-operator                                       stable-4.21
+odr-cluster-operator                                          stable-4.21
+odr-hub-operator                                              stable-4.21
+openperouter-operator                                         alpha
+openshift-builds-operator                                     latest
+openshift-cert-manager-operator                               stable-v1
+openshift-custom-metrics-autoscaler-operator                  stable
+openshift-external-secrets-operator                           stable-v1
+openshift-gitops-operator                                     latest
+openshift-pipelines-operator-rh                               latest
+openshift-secondary-scheduler-operator                        stable
+openshift-zero-trust-workload-identity-manager                stable-v1
+opentelemetry-product                                         stable
+pf-status-relay-operator                                      stable
+policy-controller-operator                                    stable
+power-monitoring-operator                                     tech-preview
+ptp-operator                                                  stable
+quay-bridge-operator                                          stable-3.16
+quay-operator                                                 stable-3.16
+recipe                                                        stable-4.21
+red-hat-camel-k                                               1.10.x
+red-hat-hawtio-operator                                       stable-v1
+redhat-oadp-operator                                          stable
+rh-service-binding-operator                                   stable
+rhacs-operator                                                stable
+rhbk-operator                                                 stable-v26.4
+rhcl-operator                                                 stable
+rhdh                                                          fast
+rhods-operator                                                stable-3.x
+rhods-prometheus-operator                                     beta
+rhpam-kogito-operator                                         7.x
+rhsso-operator                                                stable
+rhtas-operator                                                stable
+rhtpa-operator                                                stable-v1.1
+rook-ceph-operator                                            stable-4.21
+run-once-duration-override-operator                           stable
+runtimes-inventory-operator                                   stable
+sandboxed-containers-operator                                 stable
+secrets-store-csi-driver-operator                             stable
+security-profiles-operator                                    release-alpha-rhel-8
+self-node-remediation                                         stable
+serverless-operator                                           stable
+service-registry-operator                                     2.x
+servicemeshoperator                                           stable
+servicemeshoperator3                                          stable
+skupper-netobs-operator                                       stable-2
+skupper-operator                                              stable-2
+smb-csi-driver-operator                                       stable
+sriov-network-operator                                        stable
+storage-based-remediation                                     candidate
+submariner                                                    stable-0.23
+support-log-gather-operator                                   tech-preview
+tang-operator                                                 alpha
+tempo-product                                                 stable
+topology-aware-lifecycle-manager                              stable
+trustee-operator                                              stable
+vertical-pod-autoscaler                                       stable
+volsync-product                                               stable
+web-terminal                                                  fast
+windows-machine-config-operator                               stable
+----
+
+=== Writing your ImageSetConfiguration file
+The oc-mirror v2 plugin requires an `ImageSetConfiguration` file to identify the images to be mirrored from the Red Hat registries.
+
+. Refer to the example `imageset-config.yaml` file below for a standard configuration.
++
+NOTE: Keep only the Operators that are used in this environment. The channels use the variables in `000_vars.adoc`, so they match the Operator installation steps.
++
+[source,yaml,subs="attributes+"]
+----
+$ vi imageset-config.yaml
+
+apiVersion: mirror.openshift.io/v2alpha1
+kind: ImageSetConfiguration
+mirror:
+  platform:
+    architectures:
+      - amd64
+    channels:
+      - name: stable-{ocp_version}
+        type: ocp
+        minVersion: {ocp_version_full}
+        maxVersion: {ocp_version_full}
+  operators:
+    - catalog: registry.redhat.io/redhat/redhat-operator-index:v{ocp_version}
+      packages:
+        - name: kubevirt-hyperconverged
+          channels:
+            - name: stable
+        - name: kubernetes-nmstate-operator
+          channels:
+            - name: stable
+        - name: node-maintenance-operator
+          channels:
+            - name: stable
+        - name: node-healthcheck-operator
+          channels:
+            - name: stable
+        - name: redhat-oadp-operator
+          channels:
+            - name: stable
+        - name: web-terminal
+          channels:
+            - name: fast
+        - name: cincinnati-operator
+          channels:
+            - name: v1
+        - name: cluster-kube-descheduler-operator
+          channels:
+            - name: stable
+        - name: cluster-logging
+          channels:
+            - name: {logging_channel}
+        - name: loki-operator
+          channels:
+            - name: {logging_channel}
+        - name: compliance-operator
+          channels:
+            - name: stable
+        - name: cluster-observability-operator
+          channels:
+            - name: stable
+        - name: metallb-operator
+          channels:
+            - name: stable
+        - name: ocs-operator
+          channels:
+            - name: {odf_channel}
+        - name: odf-operator
+          channels:
+            - name: {odf_channel}
+        - name: mcg-operator
+          channels:
+            - name: {odf_channel}
+        - name: odf-csi-addons-operator
+          channels:
+            - name: {odf_channel}
+        - name: ocs-client-operator
+          channels:
+            - name: {odf_channel}
+        - name: odf-prometheus-operator
+          channels:
+            - name: {odf_channel}
+        - name: recipe
+          channels:
+            - name: {odf_channel}
+        - name: rook-ceph-operator
+          channels:
+            - name: {odf_channel}
+        - name: cephcsi-operator
+          channels:
+            - name: {odf_channel}
+        - name: odf-dependencies
+          channels:
+            - name: {odf_channel}
+        - name: odf-external-snapshotter-operator
+          channels:
+            - name: {odf_channel}
+        - name: local-storage-operator
+          channels:
+            - name: stable
+        - name: lvms-operator
+          channels:
+            - name: {lvms_channel}
+        - name: advanced-cluster-management
+          channels:
+            - name: {acm_channel}
+        - name: multicluster-engine
+        - name: rhacs-operator
+          channels:
+            - name: stable
+        - name: openshift-gitops-operator
+          channels:
+            - name: latest
+        - name: quay-operator
+          channels:
+            - name: {quay_channel}
+        - name: odf-multicluster-orchestrator
+          channels:
+            - name: {odf_channel}
+        - name: odr-cluster-operator
+          channels:
+            - name: {odf_channel}
+        - name: odr-hub-operator
+          channels:
+            - name: {odf_channel}
+  additionalImages:
+    - name: registry.redhat.io/ubi8/ubi:latest
+    - name: registry.redhat.io/compliance/openshift-compliance-must-gather-rhel8:latest
+    - name: registry.redhat.io/lvms4/lvms-must-gather-rhel9:v{ocp_version}
+    - name: registry.redhat.io/odf4/odf-must-gather-rhel9:v{ocp_version}
+    - name: registry.redhat.io/container-native-virtualization/cnv-must-gather-rhel9:v{ocp_version}
+    - name: registry.redhat.io/openshift4/ose-cli:latest
+    - name: registry.redhat.io/rhel8/support-tools:latest
+    - name: registry.redhat.io/compliance/oc-compliance-rhel8:stable
+    # etcd performance test tool: replace with an image approved and mirrored for this environment
+    - name: <approved-registry>/openshift-etcd-suite:<tag>
+    - name: quay.io/openshifttest/hello-openshift:1.2.0
+----
+
+[[section-begin-the-mirroring-process]]
+=== Begin the Mirroring Process
+. To begin mirroring the images from the specified `ImageSetConfiguration` file to the mirror host, run the following command.
++
+[source,bash]
+----
+$ oc-mirror -c imageset-config.yaml \
+  file://<output-dir> --v2  \
+  --cache-dir <cache-dir>
+
+...
+202X/01/01 00:00:00 INFO : === Results ===
+202X/01/01 00:00:00 INFO : ✓ 191 / 191 release images mirrored successfully
+202X/01/01 00:00:00 INFO : ✓ 210 / 210 operator images mirrored successfully
+202X/01/01 00:00:00 INFO : ✓ 10 / 10 additional images mirrored successfully
+202X/01/01 00:00:00 INFO : Preparing the tarball archive...
+202X/01/01 00:00:00 INFO : mirror time : 50m25.445706834s
+202X/01/01 00:00:00 INFO : Goodbye, thank you for using oc-mirror
+----
+
+. Upon successful mirroring, the `mirror_000001.tar` file and `working-dir` directory are created in the specified output path.
++
+[source,bash]
+----
+$ ls -lrt <output-dir>
+
+total 26772028
+-rwxr-xr-x.  1 root root 27414555136 Jan 01 00:00 mirror_000001.tar
+drwxr-xr-x. 10 root root         156 Jan 01 00:00 working-dir
+----
+
+. Using a removable media, transfer the `imageset-config.yaml` and `mirror_000001.tar` files to the mirror registry server.
+
+. Once the files are transferred to the mirror registry server, upload the contents to the mirror registry by running the following command. Replace `<output-dir>` with the folder containing your `mirror_000001.tar` file.
++
+[source,bash,subs="attributes+"]
+----
+$ mkdir -p {ocp_mirror_registry_dir}/cache
+
+$ oc-mirror -c imageset-config.yaml \
+  --from file://<output-dir> \
+  --cache-dir {ocp_mirror_registry_dir}/cache \
+  docker://{ocp_mirror_registry_server}:{ocp_mirror_registry_port} --v2
+...
+202X/01/01 00:00:00 [INFO] : === Results ===
+202X/01/01 00:00:00 [INFO] : ✓ 101 / 101 operator images mirrored successfully
+202X/01/01 00:00:00 [INFO] : Generating IDMS file...
+202X/01/01 00:00:00 [INFO] : working-dir/cluster-resources/idms-oc-mirror.yaml file created
+202X/01/01 00:00:00 [INFO] : Generating ITMS file...
+202X/01/01 00:00:00 [INFO] : working-dir/cluster-resources/itms-oc-mirror.yaml file created
+202X/01/01 00:00:00 [INFO] : Generating CatalogSource file...
+202X/01/01 00:00:00 [INFO] : working-dir/cluster-resources/cs-certified-operator-index-v{ocp_version_dash_format}.yaml file created
+202X/01/01 00:00:00 [INFO] : working-dir/cluster-resources/cs-redhat-operator-index-v{ocp_version_dash_format}.yaml file created
+202X/01/01 00:00:00 [INFO] : Generating ClusterCatalog file...
+202X/01/01 00:00:00 [INFO] : working-dir/cluster-resources/cc-certified-operator-index-v{ocp_version_dash_format}.yaml file created
+202X/01/01 00:00:00 [INFO] : working-dir/cluster-resources/cc-redhat-operator-index-v{ocp_version_dash_format}.yaml file created
+202X/01/01 00:00:00 [INFO] : mirror time : 2m41.243366578s
+202X/01/01 00:00:00 [INFO] : Goodbye, thank you for using oc-mirror
+----
+
+ifdef::registry_ha[]
+. For a high availability mirror registry, each node stores its own copy of the images. Upload the same archive to each mirror registry node by using the node hostname.
++
+[source,bash,subs="attributes+"]
+----
+$ oc-mirror -c imageset-config.yaml \
+  --from file://<output-dir> \
+  --cache-dir {ocp_mirror_registry_dir}/cache \
+  docker://{ocp_mirror_registry_node1}:{ocp_mirror_registry_port} --v2
+
+$ oc-mirror -c imageset-config.yaml \
+  --from file://<output-dir> \
+  --cache-dir {ocp_mirror_registry_dir}/cache \
+  docker://{ocp_mirror_registry_node2}:{ocp_mirror_registry_port} --v2
+----
++
+NOTE: Run the command for `{ocp_mirror_registry_node2}` on the second mirror registry server, after transferring the archive to it. The generated `cluster-resources` manifests reference `{ocp_mirror_registry_server}`, which is served by the VIP.
+endif::[]
+
+. Upon successful mirroring, a `working-dir` directory is generated in the `<output-dir>` directory.
++
+[source,bash]
+----
+$ ls -lrt <output-dir>
+
+total 156
+drwxr-xr-x. 10 root root 156 Jan 01 00:00 working-dir
+----
+
+[IMPORTANT]
+====
+Inside the `working-dir` directory, several subdirectories are generated, one of which is the `cluster-resources` folder.
+
+The `cluster-resources` folder contains the `ImageDigestMirrorSet`, `ImageTagMirrorSet`, `CatalogSource`, and `ClusterCatalog` manifests, which are to be applied to your cluster once it has been provisioned, as detailed in the <<section-configure-operatorhub-for-disconnected-environment,Configuring OperatorHub for Disconnected Environments>> section.
+====

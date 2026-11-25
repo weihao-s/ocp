@@ -1,0 +1,37 @@
+== OpenShift Virtualization
+
+=== Installing the OpenShift Virtualization Operator
+. In the OpenShift Container Platform web console, navigate to **Ecosystem** → **Software Catalog**.
+. Search for and select **OpenShift Virtualization**, then click **Install**.
+. Set the **Installation Mode** to **A specific namespace on the cluster**.
+. Ensure the **Installed Namespace** is set to `openshift-cnv`. This operator must be installed in this dedicated namespace; the installation fails in any other namespace.
+. Ensure the **Update Channel** is set to **stable** and the **Approval Strategy** is set to **Automatic**.
+. Click **Install**.
+. Verify the installation by navigating to the **Ecosystem** → **Installed Operators** page.
+. Ensure that **OpenShift Virtualization** is listed in the `openshift-cnv` namespace with a status of **Succeeded**.
+
+=== Creating the HyperConverged Instance via the Web Console
+NOTE: Boot sources and virtual machine disks need a default StorageClass. Confirm that one is set with `oc get sc` before creating the HyperConverged instance.
+
+. In the OpenShift Container Platform web console, navigate to **Ecosystem** → **Installed Operators**.
+. Ensure you are in the `openshift-cnv` namespace using the project dropdown at the top of the screen.
+. Click on the **OpenShift Virtualization** operator from the list.
+. Select the **OpenShift Virtualization Deployment** tab, then click the **Create HyperConverged** button.
+. Leave the default settings on the configuration form as they are, and click **Create** at the bottom of the page.
+. Wait for the status of the `kubevirt-hyperconverged` instance to change to **Available**.
+
+. In a disconnected environment, the default boot images are imported from `quay.io/containerdisks` and the import fails. Disable the automatic import of common boot images, unless those images have been mirrored and the boot sources point to the mirror registry.
++
+[source,bash]
+----
+$ oc patch hyperconverged kubevirt-hyperconverged -n openshift-cnv --type=merge \
+  -p '{"spec":{"enableCommonBootImageImport":false}}'
+----
+
+. Verify that the HyperConverged instance is available.
++
+[source,bash]
+----
+$ oc get hyperconverged kubevirt-hyperconverged -n openshift-cnv
+$ oc get pods -n openshift-cnv
+----

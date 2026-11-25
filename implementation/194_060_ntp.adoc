@@ -1,0 +1,96 @@
+== Chrony Time Service (NTP)
+You can set the time server and related settings used by the chrony time service (`chronyd`) by modifying the contents of the `chrony.conf` file and passing those contents to your nodes as a machine config.
+
+. Create a Butane configuration that includes the contents of the `chrony.conf` file for both the master and worker MCPs.
++
+[source,bash,subs="attributes+"]
+----
+$ vi 99-master-chrony.bu
+
+variant: openshift
+version: {ocp_version}.0
+metadata:
+  name: 99-master-chrony
+  labels:
+    machineconfiguration.openshift.io/role: master
+storage:
+  files:
+  - path: /etc/chrony.conf
+    mode: 0644
+    overwrite: true
+    contents:
+      inline: |
+        server {ocp_ntp_server} iburst
+        driftfile /var/lib/chrony/drift
+        makestep 1.0 3
+        rtcsync
+        logdir /var/log/chrony
+----
++
+[source,bash,subs="attributes+"]
+----
+$ vi 99-worker-chrony.bu
+
+variant: openshift
+version: {ocp_version}.0
+metadata:
+  name: 99-worker-chrony
+  labels:
+    machineconfiguration.openshift.io/role: worker
+storage:
+  files:
+  - path: /etc/chrony.conf
+    mode: 0644
+    overwrite: true
+    contents:
+      inline: |
+        server {ocp_ntp_server} iburst
+        driftfile /var/lib/chrony/drift
+        makestep 1.0 3
+        rtcsync
+        logdir /var/log/chrony
+----
+
+. Convert the `butane` files to `YAML` format. The `butane` binary is installed on the bastion server in the Bastion Server section.
++
+[source,bash]
+----
+$ butane 99-master-chrony.bu -o 99-master-chrony.yaml
+$ butane 99-worker-chrony.bu -o 99-worker-chrony.yaml
+----
+
+. Apply the `99-master-chrony.yaml` and `99-worker-chrony.yaml` manifest files.
++
+[source,bash]
+----
+$ oc apply -f 99-master-chrony.yaml
+machineconfig.machineconfiguration.openshift.io/99-master-chrony created
+
+$ oc apply -f 99-worker-chrony.yaml
+machineconfig.machineconfiguration.openshift.io/99-worker-chrony created
+----
+
+. Verify the new changes.
++
+[source,bash]
+----
+$ oc get mc | grep -Ei "chrony|NAME"
+
+NAME                GENERATEDBYCONTROLLER   IGNITIONVERSION   AGE
+99-master-chrony    ...                     3.4.0             2m
+99-worker-chrony    ...                     3.4.0             2m
+----
+
+. The machine configs reboot the nodes one pool at a time. Wait until every pool reports `UPDATED` as `True`.
++
+[source,bash]
+----
+$ oc get mcp -w
+----
+
+. Verify that the nodes use the new NTP source.
++
+[source,bash]
+----
+$ oc debug node/<node-name> -- chroot /host chronyc sources
+----

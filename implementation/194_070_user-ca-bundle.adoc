@@ -1,0 +1,69 @@
+== Trusting Additional Certificate Authorities (`user-ca-bundle`)
+Cluster components and nodes trust only the certificate authorities that are distributed through the cluster-wide trust bundle. If you use a corporate proxy, a mirror registry, or any other service that presents a custom CA, you must add that CA to the `user-ca-bundle` ConfigMap and reference it from `proxy/cluster`.
+
+[NOTE]
+====
+This is required even when the cluster does not use an HTTP/HTTPS proxy. The `Proxy` object named `cluster` is the cluster-wide trust configuration, not only the outbound proxy settings.
+====
+
+. Check whether the `user-ca-bundle` ConfigMap already exists. In a disconnected installation, the installer creates it from `additionalTrustBundle` in `install-config.yaml`.
++
+[source,bash]
+----
+$ oc get configmap user-ca-bundle -n openshift-config
+----
+
+. If the ConfigMap does not exist, create the `user-ca-bundle` ConfigMap in the `openshift-config` namespace. The certificate must be stored in the `ca-bundle.crt` key. Replace `/path/to/ca-bundle.crt` with your CA bundle file.
++
+[source,bash]
+----
+$ oc create configmap user-ca-bundle \
+  --from-file=ca-bundle.crt=/path/to/ca-bundle.crt \
+  -n openshift-config
+----
+
+. If the ConfigMap already exists, append the additional CA and replace the ConfigMap. Replace `/path/to/additional-ca.pem` with the CA to add.
++
+[source,bash]
+----
+$ oc get configmap user-ca-bundle -n openshift-config \
+  --template='{{index .data "ca-bundle.crt"}}' > ca-bundle.crt
+
+$ cat /path/to/additional-ca.pem >> ca-bundle.crt
+
+$ oc create configmap user-ca-bundle \
+  --from-file=ca-bundle.crt=ca-bundle.crt \
+  -n openshift-config \
+  --dry-run=client -o yaml | oc apply -f -
+----
+
+. Patch `proxy/cluster` so that `trustedCA` points to `user-ca-bundle`.
++
+[source,bash]
+----
+$ oc patch proxy/cluster --type=merge \
+  -p '{"spec":{"trustedCA":{"name":"user-ca-bundle"}}}'
+----
+
+. Verify that the cluster Proxy object references the ConfigMap.
++
+[source,bash]
+----
+$ oc get proxy/cluster -o yaml
+
+apiVersion: config.openshift.io/v1
+kind: Proxy
+metadata:
+  name: cluster
+spec:
+  trustedCA:
+    name: user-ca-bundle
+----
+
+. Confirm that the Machine Config Operator has rolled out the updated trust bundle. Updating the trusted CA does not reboot the nodes: the Machine Config Operator restarts the kubelet and CRI-O, and each node is briefly `NotReady`. Wait until every pool reports `UPDATED` as `True`.
++
+[source,bash]
+----
+$ oc get mcp
+$ oc get nodes
+----

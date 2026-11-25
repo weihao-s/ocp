@@ -1,0 +1,1033 @@
+== Hosted Control Planes (HyperShift)
+Hosted control planes (HyperShift) allows you to run the OpenShift control plane as pods on a management cluster, while the hosted cluster worker nodes run separately.
+
+The management cluster is the OpenShift Container Platform cluster where the HyperShift Operator runs and where the hosted control plane pods are scheduled. A hosted cluster is the OpenShift cluster whose API and control plane are hosted on that management cluster.
+
+IMPORTANT: Hosted control planes requires Advanced Cluster Management (ACM). Installing ACM creates the Multicluster Engine (MCE) components that include the HyperShift Operator. The `hypershift-addon` managed cluster add-on is enabled by default for `local-cluster`.
+
+For the full list of supported platforms and version matrix, refer to the link:https://docs.redhat.com/en/documentation/openshift_container_platform/{ocp_version}/html/hosted_control_planes/hcp-overview[documentation].
+
+=== Prerequisite: ACM and MultiClusterEngine
+. Complete the Advanced Cluster Management (ACM) section in Post-Installation first: install the ACM operator and create the `MultiClusterHub`. Do not create a second `MultiClusterHub` here. ACM installs the Multicluster Engine (MCE) automatically.
+
+. Verify that the `MultiClusterEngine` CR is created and available.
++
+[source,bash]
+----
+$ oc get mce
+NAME                 STATUS    AGE
+multiclusterengine   Available   5m
+
+$ oc get managedclusters local-cluster
+NAME            HUB ACCEPTED   MANAGED CLUSTER URLS   JOINED   AVAILABLE   AGE
+local-cluster   true                                  True     True        5m
+----
+
+=== Setting up MetalLB for Hosted Cluster API / Ingress
+MetalLB provides the `LoadBalancer` IPs used by the hosted cluster API and ingress endpoints.
+
+If MetalLB is not yet installed, install it first by following <<section-metallb-operator,MetalLB Operator>>.
+
+. Navigate into the `configs` directory.
++
+[source,bash,subs="attributes+"]
+----
+[admin@bastion]$ cd ~/ocp-{ocp_name}-installation/configs
+----
+
+. Create the MetalLB instance so that speakers run on worker-capable nodes. Skip this step if the MetalLB instance was already created in the MetalLB Operator section.
++
+[source,yaml]
+----
+[admin@bastion]$ vi metallb-instance.yaml
+
+apiVersion: metallb.io/v1beta1
+kind: MetalLB
+metadata:
+  name: metallb
+  namespace: metallb-system
+spec:
+  nodeSelector:
+    node-role.kubernetes.io/worker: ""
+----
++
+[source,bash]
+----
+[admin@bastion]$ oc apply -f metallb-instance.yaml
+metallb.metallb.io/metallb created
+----
+
+. Create an IP address pool for the hosted cluster API / ingress.
++
+IMPORTANT: The advertised address must be unused and must belong to the cluster machine network.
++
+[source,yaml]
+----
+[admin@bastion]$ vi hcp-metallb.yaml
+
+apiVersion: metallb.io/v1beta1
+kind: IPAddressPool
+metadata:
+  name: hcp-api
+  namespace: metallb-system
+spec:
+  addresses:
+    - <HCP_API_IP>/32
+  autoAssign: false
+  avoidBuggyIPs: true
+----
++
+[source,bash]
+----
+[admin@bastion]$ oc apply -f hcp-metallb.yaml
+ipaddresspool.metallb.io/hcp-api created
+----
++
+NOTE: Replace `<HCP_API_IP>` with an unused IP address in the machine network. It must not overlap with the application pool in the MetalLB Operator section. `autoAssign: false` keeps other `LoadBalancer` services from taking this IP; the hosted cluster API service requests it explicitly.
+
+. Create the Layer 2 advertisement for the hosted cluster address pool.
++
+[source,yaml]
+----
+[admin@bastion]$ vi hcp-l2-advertisement.yaml
+
+apiVersion: metallb.io/v1beta1
+kind: L2Advertisement
+metadata:
+  name: hcp-l2advertisement
+  namespace: metallb-system
+spec:
+  ipAddressPools:
+    - hcp-api
+----
++
+[source,bash]
+----
+[admin@bastion]$ oc apply -f hcp-l2-advertisement.yaml
+l2advertisement.metallb.io/hcp-l2advertisement created
+----
+
+. Verify the MetalLB configuration.
++
+[source,bash]
+----
+[admin@bastion]$ oc get metallb,ipaddresspool,l2advertisement -n metallb-system
+
+NAME                         AGE
+metallb.metallb.io/metallb   1m
+
+NAME                              AUTO ASSIGN   AVOID BUGGY IPS   ADDRESSES
+ipaddresspool.metallb.io/hcp-api  true          true              ["<HCP_API_IP>/32"]
+
+NAME                                               IPADDRESSPOOLS
+l2advertisement.metallb.io/hcp-l2advertisement      ["hcp-api"]
+----
+
+. Confirm that the MetalLB controller and speaker pods are running.
++
+[source,bash]
+----
+[admin@bastion]$ oc get pods -n metallb-system
+
+NAME                          READY   STATUS    RESTARTS   AGE
+controller-xxxxx              1/1     Running   0          1m
+speaker-xxxxx                 1/1     Running   0          1m
+----
+
+=== Verifying the HyperShift Add-on
+. Confirm that the `hypershift-addon` is available on `local-cluster`.
++
+[source,bash]
+----
+$ oc get managedclusteraddons.addon.open-cluster-management.io -n local-cluster
+
+NAME                     AVAILABLE   DEGRADED   PROGRESSING
+application-manager      True
+cert-policy-controller   True
+cluster-proxy            True
+config-policy-controller True
+governance-policy-framework True
+hypershift-addon         True
+work-manager             True
+----
+
+. If `hypershift-addon` is missing or not `True`, enable hosted control planes on the `MultiClusterEngine` and recreate the add-on.
++
+[source,bash]
+----
+$ oc patch mce multiclusterengine --type=merge -p \
+  '{"spec":{"overrides":{"components":[{"name":"hypershift","enabled": true}]}}}'
+----
++
+[source,yaml]
+----
+$ vi hypershift-addon.yaml
+
+apiVersion: addon.open-cluster-management.io/v1alpha1
+kind: ManagedClusterAddOn
+metadata:
+  name: hypershift-addon
+  namespace: local-cluster
+spec:
+  installNamespace: open-cluster-management-agent-addon
+----
++
+[source,bash]
+----
+$ oc apply -f hypershift-addon.yaml
+$ oc get managedclusteraddons.addon.open-cluster-management.io -n local-cluster
+----
+
+=== Setting up httpd to Serve RHCOS Images for the Hosted Cluster ISO
+Assisted Service needs the RHCOS *live* ISO reachable over HTTP before you create the `AgentServiceConfig`. Download the live ISO for the hosted cluster release, host it on the bastion `httpd`, then point `osImages.url` at that URL. `rootFSUrl` can be left blank.
+
+. On your bastion node, install and start the `httpd` service.
++
+[source,bash]
+----
+$ sudo dnf install httpd
+$ sudo systemctl enable --now httpd
+----
+
+. Allow HTTP on port `80` through the bastion firewall so the OpenShift cluster can reach the ISO.
++
+[source,bash]
+----
+$ sudo firewall-cmd --permanent --add-service=http
+$ sudo firewall-cmd --reload
+----
+
+. Verify that the `httpd` service is running.
++
+[source,bash,subs="attributes+"]
+----
+$ systemctl status httpd
+● httpd.service - The Apache HTTP Server
+   Loaded: loaded (/usr/lib/systemd/system/httpd.service; enabled; vendor preset: disabled)
+   Active: active (running) since Wed 202X-01-01 00:00:00 +08; 2min 42s ago
+     Docs: man:httpd.service(8)
+ Main PID: 18043 (httpd)
+   Status: "Running, listening on: port 80"
+----
+
+. Copy the RHCOS live ISO to the `httpd` document root. In a disconnected environment, download the ISO on a host with internet access and transfer it; `openshift-install coreos print-stream-json` shows the ISO that matches the release.
++
+[source,bash,subs="attributes+"]
+----
+$ sudo cp /path/to/rhcos-9.8.20260715-1-live.x86_64.iso /var/www/html/
+$ sudo chmod 644 /var/www/html/rhcos-9.8.20260715-1-live.x86_64.iso
+$ sudo restorecon -v /var/www/html/rhcos-9.8.20260715-1-live.x86_64.iso
+
+$ ls -l /var/www/html/rhcos-9.8.20260715-1-live.x86_64.iso
+-rw-r--r--. 1 root root ... /var/www/html/rhcos-9.8.20260715-1-live.x86_64.iso
+----
+
+. Verify that the file is reachable over HTTP.
++
+[source,bash,subs="attributes+"]
+----
+$ curl -I http://bastion.{ocp_name}.{ocp_domain}:80/rhcos-9.8.20260715-1-live.x86_64.iso
+HTTP/1.1 200 OK
+----
+
+=== Creating the AgentServiceConfig
+Create the `AgentServiceConfig` *after* the RHCOS live ISO is reachable on `httpd`. Assisted Service (Multicluster Engine) uses the `osImages` entry to generate the discovery / embedded ISO for hosted cluster nodes.
+
+Create the `custom-registries` ConfigMap first. Assisted Service reads the mirror CA and `registries.conf` from this ConfigMap via `spec.mirrorRegistryRef`.
+
+. Create the disconnected mirror registry ConfigMap consumed by Assisted Service.
++
+[source,yaml,subs="attributes+"]
+----
+$ vi custom-registries.yaml
+
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: custom-registries
+  namespace: multicluster-engine
+  labels:
+    agent-install.openshift.io/watch: "true"
+    app: assisted-service
+    cluster.open-cluster-management.io/backup: "true"
+data:
+  ca-bundle.crt: |
+    -----BEGIN CERTIFICATE-----
+    <MIRROR-REGISTRY-CA>
+    -----END CERTIFICATE-----
+  registries.conf: |
+    unqualified-search-registries = ["registry.access.redhat.com", "docker.io"]
+
+    [[registry]]
+      location = "registry.redhat.io/rhacm2"
+      mirror-by-digest-only = true
+      [[registry.mirror]]
+        location = "{ocp_mirror_registry_server}:{ocp_mirror_registry_port}/rhacm2"
+
+    [[registry]]
+      location = "registry.redhat.io/multicluster-engine"
+      mirror-by-digest-only = true
+      [[registry.mirror]]
+        location = "{ocp_mirror_registry_server}:{ocp_mirror_registry_port}/multicluster-engine"
+
+    [[registry]]
+      location = "quay.io/openshift-release-dev/ocp-release"
+      mirror-by-digest-only = true
+      [[registry.mirror]]
+        location = "{ocp_mirror_registry_server}:{ocp_mirror_registry_port}/openshift/release-images"
+
+    [[registry]]
+      location = "quay.io/openshift-release-dev/ocp-v4.0-art-dev"
+      mirror-by-digest-only = true
+      [[registry.mirror]]
+        location = "{ocp_mirror_registry_server}:{ocp_mirror_registry_port}/openshift/release"
+----
++
+[source,bash]
+----
+$ oc apply -f custom-registries.yaml
+configmap/custom-registries created
+----
+
+. Create the `AgentServiceConfig`.
++
+[source,yaml,subs="attributes+"]
+----
+$ vi agentserviceconfig.yaml
+
+apiVersion: agent-install.openshift.io/v1beta1
+kind: AgentServiceConfig
+metadata:
+  name: agent
+spec:
+  databaseStorage:
+    accessModes:
+    - ReadWriteOnce
+    resources:
+      requests:
+        storage: 10Gi
+    storageClassName: ocs-storagecluster-ceph-rbd
+  filesystemStorage:
+    accessModes:
+    - ReadWriteOnce
+    resources:
+      requests:
+        storage: 100Gi
+    storageClassName: ocs-storagecluster-ceph-rbd
+  imageStorage:
+    accessModes:
+    - ReadWriteOnce
+    resources:
+      requests:
+        storage: 50Gi
+    storageClassName: ocs-storagecluster-ceph-rbd
+  mirrorRegistryRef:
+    name: custom-registries
+  osImages:
+  - cpuArchitecture: x86_64
+    openshiftVersion: "{ocp_version}"
+    rootFSUrl: ""
+    url: http://bastion.{ocp_name}.{ocp_domain}:80/rhcos-9.8.20260715-1-live.x86_64.iso
+    version: 9.8.20260715-1
+----
++
+[source,bash]
+----
+$ oc apply -f agentserviceconfig.yaml
+agentserviceconfig.agent-install.openshift.io/agent created
+----
+
+. Verify that Assisted Service pods are running.
++
+[source,bash]
+----
+$ oc get pods -n multicluster-engine | grep -E 'assisted|agent'
+
+assisted-image-service-xxxxx   1/1     Running   0          1m
+assisted-service-xxxxx         2/2     Running   0          1m
+----
+
+=== Creating a Hosted Cluster (Agent Platform)
+You need two namespaces on the management cluster:
+
+* `clusters` — where the `HostedCluster` / `NodePool` live
+* `my-hcp-cluster` — where Assisted Service tracks the workers (`InfraEnv`, `NMStateConfig`, `Agent`)
+
+HyperShift also creates `clusters-my-hcp-cluster` for the control-plane pods / API Service. The MetalLB pool from earlier assigns the API VIP there.
+
+Ingress = external LB (TCP 443) to the worker node IPs.
+
+. Point DNS at the API / ingress VIPs.
++
+[source,bash,subs="attributes+"]
+----
+# api.my-hcp-cluster.{ocp_domain}      -> <HOSTED_API_LB_IP>
+# *.apps.my-hcp-cluster.{ocp_domain}   -> <HOSTED_INGRESS_LB_IP>
+
+$ dig +short api.my-hcp-cluster.{ocp_domain}
+$ dig +short console-openshift-console.apps.my-hcp-cluster.{ocp_domain}
+----
+
+. Create the namespaces and secrets. `InfraEnv` needs `pull-secret` in `my-hcp-cluster`; `HostedCluster` needs it in `clusters`.
++
+[source,bash]
+----
+$ oc create namespace clusters
+$ oc create namespace my-hcp-cluster
+
+$ oc create secret generic pull-secret --type=kubernetes.io/dockerconfigjson \
+  --from-file=.dockerconfigjson=/path/to/pull-secret.json -n my-hcp-cluster
+$ oc create secret generic pull-secret --type=kubernetes.io/dockerconfigjson \
+  --from-file=.dockerconfigjson=/path/to/pull-secret.json -n clusters
+$ oc create secret generic ssh-key --from-file=id_rsa.pub=$HOME/.ssh/id_ed25519.pub -n clusters
+----
+
+. Create the VMs first (powered off, no ISO).
+
+. Create one `NMStateConfig` per worker (static IP + real MAC). Skip this step if the subnet already has DHCP — then also drop `nmStateConfigLabelSelector` from the `InfraEnv` below. Create the `NMStateConfig` objects before the `InfraEnv`, so the discovery ISO includes the static network configuration.
++
+[source,yaml]
+----
+$ vi nmstate-worker0.yaml
+
+apiVersion: agent-install.openshift.io/v1beta1
+kind: NMStateConfig
+metadata:
+  name: worker0
+  namespace: my-hcp-cluster
+  labels:
+    infraenvs.agent-install.openshift.io: my-hcp-cluster
+spec:
+  config:
+    interfaces:
+    - name: enp1s0
+      type: ethernet
+      state: up
+      ipv4:
+        enabled: true
+        address:
+        - ip: 10.10.20.10
+          prefix-length: 24
+        dhcp: false
+    dns-resolver:
+      config:
+        server:
+        - 10.10.20.2
+        - 10.10.20.3
+    routes:
+      config:
+      - destination: 0.0.0.0/0
+        next-hop-address: 10.10.20.1
+        next-hop-interface: enp1s0
+        table-id: 254
+  interfaces:
+  - name: enp1s0
+    macAddress: "52:54:00:aa:aa:01"
+----
++
+[source,bash]
+----
+$ oc apply -f nmstate-worker0.yaml
+----
+
+. Create the `InfraEnv` (generates the discovery ISO). The name can be anything; `my-hcp-cluster-infraenv` is fine. Disconnected installs need `ignitionConfigOverride` so `/etc/containers/policy.json` is `insecureAcceptAnything` — otherwise mirrored `registry.redhat.io` pulls fail with `A signature was required, but no signature exists`. (`mirrorRegistryRef` only adds `registries.conf` + CA.) The same override sets a console password for `core` so you can log in and run `journalctl -u agent -e --no-pager` when SSH is unavailable. The example hash is for password `password`; generate your own with `openssl passwd -6`. Once the node joins the cluster, that password is removed.
++
+[source,yaml]
+----
+$ vi infraenv.yaml
+
+apiVersion: agent-install.openshift.io/v1beta1
+kind: InfraEnv
+metadata:
+  name: my-hcp-cluster-infraenv
+  namespace: my-hcp-cluster
+spec:
+  cpuArchitecture: x86_64
+  pullSecretRef:
+    name: pull-secret
+  sshAuthorizedKey: "<SSH_PUBLIC_KEY>"
+  ignitionConfigOverride: '{"ignition":{"version":"3.2.0"},"passwd":{"users":[{"name":"core","passwordHash":"$6$7OHLUCiv7EGEO47D$J5sKanyE6V.8uYdctSkBHbzMQpiEgQDZszWnPOrxzf5AwygAutzCMf0MhrthLgG4.8LdHpcWtwPTJmy5nevnt1"}]},"storage":{"files":[{"path":"/etc/containers/policy.json","mode":420,"overwrite":true,"contents":{"source":"data:text/plain;charset=utf-8;base64,eyJkZWZhdWx0IjpbeyJ0eXBlIjoiaW5zZWN1cmVBY2NlcHRBbnl0aGluZyJ9XX0="}}]}}'
+  nmStateConfigLabelSelector:
+    matchLabels:
+      infraenvs.agent-install.openshift.io: my-hcp-cluster
+----
++
+[source,bash]
+----
+$ oc apply -f infraenv.yaml
+----
+
+. Download the discovery ISO, attach it to the VMs, power them on.
++
+[source,bash]
+----
+$ curl -kL -o agent-discovery.iso "$(oc get infraenv my-hcp-cluster-infraenv -n my-hcp-cluster -o jsonpath='{.status.isoDownloadURL}')"
+$ oc get agents -n my-hcp-cluster
+----
+
+. Approve each agent, set its hostname, and label it for its node pool. Label the infra agents `my-hcp-cluster-infra` and the worker agents `my-hcp-cluster-worker`. Check the Agent IP first, then set `spec.hostname` to a lowercase name for that IP (`infra0`, `infra1`, `worker0`, and so on). Some hypervisors (for example Nutanix) keep the VM name, such as `<VM-NAME>`, which fails `hostname-valid` if it contains capital letters.
++
+[source,bash]
+----
+$ oc get agents -n my-hcp-cluster -o custom-columns=\
+NAME:.metadata.name,\
+DISCOVERED:.status.inventory.hostname,\
+IP:.status.inventory.interfaces[0].ipV4Addresses[0],\
+MAC:.status.inventory.interfaces[0].macAddress
+
+$ oc -n my-hcp-cluster patch agent <AGENT_NAME> --type merge -p '{"spec":{"approved":true}}'
+$ oc -n my-hcp-cluster patch agent <AGENT_NAME> --type merge -p '{"spec":{"hostname":"worker0"}}'
+$ oc -n my-hcp-cluster label agent <INFRA_AGENT> hcp-nodepool=my-hcp-cluster-infra
+$ oc -n my-hcp-cluster label agent <WORKER_AGENT> hcp-nodepool=my-hcp-cluster-worker
+----
+
+. CAPI needs this Role so it can bind agents into the hosted cluster.
++
+[source,yaml]
+----
+$ vi capi-provider-role.yaml
+
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: capi-provider-role
+  namespace: clusters-my-hcp-cluster
+rules:
+- apiGroups: ["agent-install.openshift.io"]
+  resources: ["agents"]
+  verbs: ["*"]
+----
++
+[source,bash]
+----
+$ oc apply -f capi-provider-role.yaml
+----
+
+. Get the mirrored release digest, and load the mirror CA.
++
+[source,bash,subs="attributes+"]
+----
+$ oc adm release info -a /path/to/pull-secret.json \
+  {ocp_mirror_registry_server}:{ocp_mirror_registry_port}/openshift/release-images:{ocp_version_full}-x86_64 \
+  | awk '/Pull From/ {print $3}'
+
+$ oc create configmap user-ca-bundle --from-file=ca-bundle.crt=/path/to/mirror-registry-ca.pem -n clusters
+----
+
+. Generate the hosted cluster etcd encryption key. This is a new 32-byte AES-CBC key for this hosted cluster, not a key from the management cluster. Keep the Secret. Without it, etcd data from this cluster cannot be decrypted.
++
+[source,bash]
+----
+$ oc create secret generic my-hcp-cluster-etcd-encryption-key -n clusters \
+  --from-file=key=<(openssl rand 32)
+----
+
+. Create the identity provider and node config objects the `HostedCluster` and `NodePool` resources reference. All of these go in the `clusters` namespace.
++
+[source,bash]
+----
+$ htpasswd -c -B -b htpasswd admin <PASSWORD>
+$ oc create secret generic htpasswd --from-file=htpasswd=htpasswd -n clusters
+
+$ oc create secret generic ldap-bind-password \
+  --from-literal=bindPassword=<LDAP_BIND_PASSWORD> -n clusters
+$ oc create configmap ldap-ca --from-file=ca.crt=/path/to/ldap-ca.pem -n clusters
+----
++
+[source,bash,subs="attributes+"]
+----
+# MachineConfig files need the content as a data URL. Encode chrony.conf once and use it for both ConfigMaps.
+$ cat > chrony.conf <<END
+server {ocp_ntp_server} iburst
+driftfile /var/lib/chrony/drift
+makestep 1.0 3
+rtcsync
+logdir /var/log/chrony
+END
+
+$ base64 -w0 chrony.conf
+----
++
+Replace `<BASE64_CHRONY_CONF>` below with the output of the command above.
++
+[source,yaml]
+----
+$ vi chrony-infra-config.yaml
+
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: chrony-infra-config
+  namespace: clusters
+data:
+  config: |
+    apiVersion: machineconfiguration.openshift.io/v1
+    kind: MachineConfig
+    metadata:
+      labels:
+        machineconfiguration.openshift.io/role: worker
+      name: 99-infra-chrony
+    spec:
+      config:
+        ignition:
+          version: 3.4.0
+        storage:
+          files:
+          - contents:
+              source: data:text/plain;charset=utf-8;base64,<BASE64_CHRONY_CONF>
+            mode: 420
+            overwrite: true
+            path: /etc/chrony.conf
+----
++
+[source,bash]
+----
+$ oc apply -f chrony-infra-config.yaml
+----
++
+[source,yaml]
+----
+$ vi chrony-worker-config.yaml
+
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: chrony-worker-config
+  namespace: clusters
+data:
+  config: |
+    apiVersion: machineconfiguration.openshift.io/v1
+    kind: MachineConfig
+    metadata:
+      labels:
+        machineconfiguration.openshift.io/role: worker
+      name: 99-worker-chrony
+    spec:
+      config:
+        ignition:
+          version: 3.4.0
+        storage:
+          files:
+          - contents:
+              source: data:text/plain;charset=utf-8;base64,<BASE64_CHRONY_CONF>
+            mode: 420
+            overwrite: true
+            path: /etc/chrony.conf
+----
++
+[source,bash]
+----
+$ oc apply -f chrony-worker-config.yaml
+----
+
+. Create the `HostedCluster`.
++
+[source,yaml,subs="attributes+"]
+----
+$ vi hostedcluster.yaml
+
+apiVersion: hypershift.openshift.io/v1beta1
+kind: HostedCluster
+metadata:
+  name: my-hcp-cluster
+  namespace: clusters
+spec:
+  additionalTrustBundle:
+    name: user-ca-bundle
+  autoscaling:
+    scaling: ScaleUpAndScaleDown
+  capabilities: {}
+  configuration:
+    apiServer:
+      audit:
+        profile: WriteRequestBodies
+    image:
+      allowedRegistriesForImport:
+      - domainName: quay.io
+        insecure: false
+      - domainName: registry.redhat.io
+        insecure: false
+      - domainName: registry.access.redhat.com
+        insecure: false
+      - domainName: registry.connect.redhat.com
+        insecure: false
+      - domainName: {ocp_mirror_registry_server}:{ocp_mirror_registry_port}
+        insecure: false
+      registrySources:
+        allowedRegistries:
+        - quay.io
+        - registry.redhat.io
+        - registry.access.redhat.com
+        - registry.connect.redhat.com
+        - {ocp_mirror_registry_server}:{ocp_mirror_registry_port}
+        - image-registry.openshift-image-registry.svc:5000
+    oauth:
+      identityProviders:
+      - htpasswd:
+          fileData:
+            name: htpasswd
+        mappingMethod: claim
+        name: htpasswd
+        type: HTPasswd
+      - ldap:
+          attributes:
+            email:
+            - mail
+            id:
+            - dn
+            name:
+            - cn
+            preferredUsername:
+            - sAMAccountName
+          bindDN: CN=<bind-user>,<base-dn>
+          bindPassword:
+            name: ldap-bind-password
+          ca:
+            name: ldap-ca
+          insecure: false
+          url: ldaps://ldap.{ocp_domain}:636/<base-dn>?sAMAccountName?sub?(objectClass=person)
+        mappingMethod: claim
+        name: ad-ldap
+        type: LDAP
+    operatorhub:
+      disableAllDefaultSources: true
+  controllerAvailabilityPolicy: HighlyAvailable
+  dns:
+    baseDomain: {ocp_domain}
+  etcd:
+    managed:
+      storage:
+        persistentVolume:
+          size: 8Gi
+          storageClassName: ocs-storagecluster-ceph-rbd
+        type: PersistentVolume
+    managementType: Managed
+  fips: false
+  imageContentSources:
+  - mirrors:
+    - {ocp_mirror_registry_server}:{ocp_mirror_registry_port}/openshift/release-images
+    source: quay.io/openshift-release-dev/ocp-release
+  - mirrors:
+    - {ocp_mirror_registry_server}:{ocp_mirror_registry_port}/openshift/release
+    source: quay.io/openshift-release-dev/ocp-v4.0-art-dev
+  - mirrors:
+    - {ocp_mirror_registry_server}:{ocp_mirror_registry_port}/rhceph
+    source: registry.redhat.io/rhceph
+  - mirrors:
+    - {ocp_mirror_registry_server}:{ocp_mirror_registry_port}/oadp
+    source: registry.redhat.io/oadp
+  - mirrors:
+    - {ocp_mirror_registry_server}:{ocp_mirror_registry_port}/web-terminal
+    source: registry.redhat.io/web-terminal
+  - mirrors:
+    - {ocp_mirror_registry_server}:{ocp_mirror_registry_port}/source-to-image
+    source: registry.redhat.io/source-to-image
+  - mirrors:
+    - {ocp_mirror_registry_server}:{ocp_mirror_registry_port}/ubi9
+    source: registry.redhat.io/ubi9
+  - mirrors:
+    - {ocp_mirror_registry_server}:{ocp_mirror_registry_port}/odf4
+    source: registry.redhat.io/odf4
+  - mirrors:
+    - {ocp_mirror_registry_server}:{ocp_mirror_registry_port}/openshift-logging
+    source: registry.redhat.io/openshift-logging
+  - mirrors:
+    - {ocp_mirror_registry_server}:{ocp_mirror_registry_port}/rhacm2
+    source: registry.redhat.io/rhacm2
+  - mirrors:
+    - {ocp_mirror_registry_server}:{ocp_mirror_registry_port}/openshift-serverless-1
+    source: registry.redhat.io/openshift-serverless-1
+  - mirrors:
+    - {ocp_mirror_registry_server}:{ocp_mirror_registry_port}/multicluster-engine
+    source: registry.redhat.io/multicluster-engine
+  - mirrors:
+    - {ocp_mirror_registry_server}:{ocp_mirror_registry_port}/openshift-pipelines
+    source: registry.redhat.io/openshift-pipelines
+  - mirrors:
+    - {ocp_mirror_registry_server}:{ocp_mirror_registry_port}/advanced-cluster-security
+    source: registry.redhat.io/advanced-cluster-security
+  - mirrors:
+    - {ocp_mirror_registry_server}:{ocp_mirror_registry_port}/openshift4
+    source: registry.redhat.io/openshift4
+  - mirrors:
+    - {ocp_mirror_registry_server}:{ocp_mirror_registry_port}/compliance
+    source: registry.redhat.io/compliance
+  - mirrors:
+    - {ocp_mirror_registry_server}:{ocp_mirror_registry_port}/rhel9
+    source: registry.redhat.io/rhel9
+  - mirrors:
+    - {ocp_mirror_registry_server}:{ocp_mirror_registry_port}/openshift-gitops-1
+    source: registry.redhat.io/openshift-gitops-1
+  - mirrors:
+    - {ocp_mirror_registry_server}:{ocp_mirror_registry_port}/openshift-update-service
+    source: registry.redhat.io/openshift-update-service
+  - mirrors:
+    - {ocp_mirror_registry_server}:{ocp_mirror_registry_port}/cert-manager
+    source: registry.redhat.io/cert-manager
+  - mirrors:
+    - {ocp_mirror_registry_server}:{ocp_mirror_registry_port}/lvms4
+    source: registry.redhat.io/lvms4
+  infraID: my-hcp-cluster
+  infrastructureAvailabilityPolicy: HighlyAvailable
+  issuerURL: https://kubernetes.default.svc
+  networking:
+    allocateNodeCIDRs: Disabled
+    clusterNetwork:
+    - cidr: 10.255.0.0/16
+    networkType: OVNKubernetes
+    serviceNetwork:
+    - cidr: 10.254.0.0/16
+  olmCatalogPlacement: management
+  platform:
+    agent:
+      agentNamespace: my-hcp-cluster
+    type: Agent
+  pullSecret:
+    name: pull-secret
+  release:
+    image: <RELEASE_IMAGE_DIGEST>
+  secretEncryption:
+    aescbc:
+      activeKey:
+        name: my-hcp-cluster-etcd-encryption-key
+    type: aescbc
+  services:
+  - service: APIServer
+    servicePublishingStrategy:
+      type: LoadBalancer
+  - service: OAuthServer
+    servicePublishingStrategy:
+      type: Route
+  - service: OIDC
+    servicePublishingStrategy:
+      type: None
+  - service: Konnectivity
+    servicePublishingStrategy:
+      type: Route
+  - service: Ignition
+    servicePublishingStrategy:
+      type: Route
+  sshKey:
+    name: ssh-key
+----
++
+[source,bash]
+----
+$ oc apply -f hostedcluster.yaml
+----
+
+. Create the infra and worker `NodePool` resources.
++
+[source,yaml]
+----
+$ vi nodepool-infra.yaml
+
+apiVersion: hypershift.openshift.io/v1beta1
+kind: NodePool
+metadata:
+  name: my-hcp-cluster-infra
+  namespace: clusters
+spec:
+  arch: amd64
+  clusterName: my-hcp-cluster
+  config:
+  - name: chrony-infra-config
+  management:
+    autoRepair: false
+    replace:
+      rollingUpdate:
+        maxSurge: 1
+        maxUnavailable: 0
+      strategy: RollingUpdate
+    upgradeType: InPlace
+  nodeLabels:
+    node-role.kubernetes.io/infra: ""
+  platform:
+    agent:
+      agentLabelSelector:
+        matchLabels:
+          hcp-nodepool: my-hcp-cluster-infra
+    type: Agent
+  release:
+    image: <RELEASE_IMAGE_DIGEST>
+  replicas: <INFRA_NODE_COUNT>
+  taints:
+  - effect: NoSchedule
+    key: node-role.kubernetes.io/infra
+----
++
+[source,bash]
+----
+$ oc apply -f nodepool-infra.yaml
+----
++
+[source,yaml]
+----
+$ vi nodepool-worker.yaml
+
+apiVersion: hypershift.openshift.io/v1beta1
+kind: NodePool
+metadata:
+  name: my-hcp-cluster-worker
+  namespace: clusters
+spec:
+  arch: amd64
+  clusterName: my-hcp-cluster
+  config:
+  - name: chrony-worker-config
+  management:
+    autoRepair: false
+    replace:
+      rollingUpdate:
+        maxSurge: 1
+        maxUnavailable: 0
+      strategy: RollingUpdate
+    upgradeType: InPlace
+  platform:
+    agent:
+      agentLabelSelector:
+        matchLabels:
+          hcp-nodepool: my-hcp-cluster-worker
+    type: Agent
+  release:
+    image: <RELEASE_IMAGE_DIGEST>
+  replicas: <WORKER_NODE_COUNT>
+----
++
+[source,bash]
+----
+$ oc apply -f nodepool-worker.yaml
+----
+
+=== Checking Hosted Cluster Progress
+Run these on the management cluster while the hosted cluster is coming up. `CURRENT NODES` stays 0 until an approved Agent is bound and the node finishes installing.
+
+. Check the `HostedCluster`. `AVAILABLE=True` and `PROGRESSING=False` means the control plane API is up. While it is still coming up, `AVAILABLE` is `False` and `PROGRESSING` is `True`.
++
+[source,bash,subs="attributes+"]
+----
+$ oc get hostedcluster -n clusters
+
+NAME             VERSION               KUBECONFIG                        PROGRESS    AVAILABLE   PROGRESSING   MESSAGE
+my-hcp-cluster   {ocp_version_full}    my-hcp-cluster-admin-kubeconfig   Completed   True        False         The hosted control plane is available
+----
++
+[source,bash]
+----
+$ oc describe hostedcluster my-hcp-cluster -n clusters
+----
+
+. Check the `NodePool`. `DESIRED NODES` is `spec.replicas`. `CURRENT NODES` stays 0 until the nodes join. Read the `MESSAGE` column.
++
+[source,bash,subs="attributes+"]
+----
+$ oc get nodepool -n clusters
+
+NAME                    CLUSTER          DESIRED NODES   CURRENT NODES   AUTOSCALING   AUTOREPAIR   VERSION               UPDATINGVERSION   UPDATINGCONFIG   MESSAGE
+my-hcp-cluster-infra    my-hcp-cluster   2               0               False         False        {ocp_version_full}    False             False
+my-hcp-cluster-worker   my-hcp-cluster   13              0               False         False        {ocp_version_full}    False             False
+----
++
+[source,bash]
+----
+$ oc describe nodepool -n clusters
+----
++
+The pool only picks up Agents that are approved and labeled for it. `STATE` moves from `known` to `installing`, then `added-to-existing-cluster`.
++
+[source,bash]
+----
+$ oc get agents -n my-hcp-cluster -o custom-columns=\
+NAME:.metadata.name,\
+APPROVED:.spec.approved,\
+POOL:.metadata.labels.hcp-nodepool,\
+STATE:.status.debugInfo.state
+----
++
+Approve and label any Agent that should join a pool. Set `spec.hostname` to a lowercase name for that Agent's IP in the same pass.
++
+[source,bash]
+----
+$ oc -n my-hcp-cluster patch agent <AGENT_NAME> --type merge -p '{"spec":{"approved":true}}'
+$ oc -n my-hcp-cluster patch agent <AGENT_NAME> --type merge -p '{"spec":{"hostname":"worker0"}}'
+$ oc -n my-hcp-cluster label agent <INFRA_AGENT> hcp-nodepool=my-hcp-cluster-infra
+$ oc -n my-hcp-cluster label agent <WORKER_AGENT> hcp-nodepool=my-hcp-cluster-worker
+----
+
+. Check the control plane pods. HyperShift runs them in `clusters-my-hcp-cluster`. Wait until `etcd`, `kube-apiserver`, `kube-controller-manager`, `kube-scheduler`, and `ignition-server` are `Running`. A few restarts while the API is still coming up is normal.
++
+[source,bash]
+----
+$ oc get pods -n clusters-my-hcp-cluster
+----
+
+. Grab the kubeconfig and check the hosted cluster once `AVAILABLE=True`.
++
+[source,bash]
+----
+$ oc extract secret/my-hcp-cluster-admin-kubeconfig -n clusters --to=- > ~/my-hcp-cluster-kubeconfig
+$ oc --kubeconfig=$HOME/my-hcp-cluster-kubeconfig get clusterversion
+$ oc --kubeconfig=$HOME/my-hcp-cluster-kubeconfig get nodes
+$ oc --kubeconfig=$HOME/my-hcp-cluster-kubeconfig get co
+----
++
+Kubelet CSRs are on the hosted cluster. The machine-approver accepts them when the node belongs to the pool. Approve a CSR only if a `system:node:` request stays `Pending`.
++
+[source,bash]
+----
+$ oc --kubeconfig=$HOME/my-hcp-cluster-kubeconfig get csr
+$ oc --kubeconfig=$HOME/my-hcp-cluster-kubeconfig adm certificate approve <CSR_NAME>
+----
+
+=== Troubleshooting
+
+==== NodePool is not progressing, Agents stuck on an invalid hostname
+The NodePool stays at `CURRENT NODES` 0 and the Machines stay `Pending` (`Waiting for AgentMachine to report spec.providerID`) when an Agent fails validation. The pool does not claim that Agent.
+
+DHCP is supposed to hand each host its hostname. On some hypervisors (for example Nutanix) that did not happen, and the Agent kept the VM name, `<VM-NAME>`. The name is all capitals. `hostname-valid` rejects it. A hostname has to match `^[a-z0-9][a-z0-9-]{0,62}(?:[.][a-z0-9-]{1,63})*$`.
+
+. Describe the Agent and read the hostname validation.
++
+[source,bash]
+----
+$ oc describe agent <AGENT_NAME> -n my-hcp-cluster
+$ oc get agent <AGENT_NAME> -n my-hcp-cluster -o jsonpath='{range .status.validationsInfo.network[*]}{.id}{"\t"}{.status}{"\t"}{.message}{"\n"}{end}'
+
+hostname-valid	failure	Hostname <VM-NAME> is forbidden, hostname should match pattern ^[a-z0-9][a-z0-9-]{0,62}(?:[.][a-z0-9-]{1,63})*$
+----
+
+. List the Agents with the IP each one discovered. Match the IP to the VM before you assign a hostname. Edit the Agent CRs one by one.
++
+[source,bash]
+----
+$ oc get agents -n my-hcp-cluster -o custom-columns=\
+NAME:.metadata.name,\
+REQUESTED:.spec.hostname,\
+DISCOVERED:.status.inventory.hostname,\
+POOL:.metadata.labels.hcp-nodepool,\
+IP:.status.inventory.interfaces[0].ipV4Addresses[0],\
+MAC:.status.inventory.interfaces[0].macAddress
+----
+
+. Set `spec.hostname` on that Agent to a lowercase name for that IP. Use `infra0` and `infra1` for the infra pool, and `worker0` onwards for the worker pool. Each name has to be unique.
++
+[source,bash]
+----
+$ oc edit agent <AGENT_NAME> -n my-hcp-cluster
+
+spec:
+  hostname: worker0
+----
++
+[source,bash]
+----
+$ oc -n my-hcp-cluster patch agent <AGENT_NAME> --type merge -p '{"spec":{"hostname":"worker0"}}'
+----
+
+. Repeat for the remaining Agents. `hostname-valid` should be `success`, and `STATE` should go back to `known`. The NodePool claims the Agent after that.
++
+[source,bash]
+----
+$ oc get agent <AGENT_NAME> -n my-hcp-cluster -o jsonpath='{range .status.validationsInfo.network[*]}{.id}{"\t"}{.status}{"\t"}{.message}{"\n"}{end}'
+$ oc get agents -n my-hcp-cluster -o custom-columns=NAME:.metadata.name,REQUESTED:.spec.hostname,STATE:.status.debugInfo.state
+----

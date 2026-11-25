@@ -1,0 +1,192 @@
+== OpenShift Cluster Upgrade Procedure
+
+=== Red Hat Proactive Case
+Proactive cases are a way for Premium customers to provide an advance notice to Red Hat Support of planned upgrades, migrations, patching, or any other maintenance activity. Having prior knowledge of the planned activity provides Red Hat with an opportunity to ensure the right information is made available to better prepare technical support should you encounter an issue.
+
+* Raise a proactive case with Red Hat and provide **must-gather, 7-14 days** prior to the cluster upgrade - https://access.redhat.com/solutions/3521621
+* On the day of the cluster upgrade, change Severity level to 1.
+
+=== Cluster Health Pre-checks
+IMPORTANT: Ensure that following artefacts are captured and screenshotted too, so that we can be accountable by showing that we've done our due dilligence.
+
+. Check master node CPU & memory availability:
+  * Do NOT proceed if CPU/memory is 50% for most nodes.
+  * Ask customer to temporarily increase compute resource.
+  * If they still want to proceed warn them the cluster might become unresponsive. This is because resource load from a master node will be redirected to other master nodes, and if they are above 50% then it will cause cluster to go become read-only/unresponsive.
+
+. Run the following checks to perform cluster health check and manifest backup.
++
+[source,bash]
+----
+$ oc get clusterversion
+(Check if cluster version is correct. Also check Upgrade Graph to see if old version can be upgraded to new.)
+
+$ oc get co
+(Check if ClusterOperators are healthy.)
+
+$ oc get nodes
+(Check if nodes are Ready.)
+
+$ oc get pods -A | grep -Evi "Running|Completed"
+(Check for any pods that are faulty. e.g CrashLoopBack, Init: 0/1.)
+
+$ oc adm top nodes
+(Check that both master and worker usage is 50% or less.)
+
+$ oc get imagedigestmirrorset,imagetagmirrorset,imagecontentsourcepolicy
+(Check for any redundant mirror policies. Prefer IDMS/ITMS on current OCP versions.)
+
+$ oc get mcp
+(Check if MCP for all nodes are already updated and is not progressing.)
+
+$ oc get installplan -A
+(Check current install plan. Will need to upgrade operators manually if set to "Manual".)
+
+$ oc get csv -A
+(Check operators current subscription version.)
+
+$ oc get subs -A
+(Check operators subscription. Subscription keeps operators up-to-date by tracking changes to Catalogs.)
+
+$ oc get packagemanifest -o custom-columns="NAME:.metadata.name,VERSION:.status.channels[0].currentCSV"
+(Check current installed operators version in cluster.)
+
+$ oc get idms,itms,clustercatalog,catalogsource
+(Check existing mapping)
+----
+
+. Check etcd health, and check whether backup cronjob is successful. Take manual backup if not.
++
+[source,bash]
+----
+$ oc project openshift-etcd
+$ oc get pods -owide
+$ oc rsh <etcd-pod>
+
+$ etcdctl endpoint status
+$ etcdctl endpoint health
+$ etcdctl endpoint health -w table
+$ etcdctl member list
+$ date
+----
++
+[source,bash]
+----
+$ oc project ocp-etcd-backup
+$ oc get pods -owide
+$ oc logs <etcd-backup-job-pod>
+----
++
+[source,bash]
+----
+$ oc debug node/<master-node>
+sh-4.4# chroot /host
+sh-5.1# /usr/local/bin/cluster-backup.sh /home/core/assets/backup
+sh-5.1# scp /home/core/assets/backup/* ocpadmin@bastion.labocp.example.com:/home/ocpadmin
+----
+
+. Check `KubeAPIServer` cert expiry.
++
+[source,bash]
+----
+$ oc get cm -n openshift-kube-apiserver-operator kube-apiserver-to-kubelet-client-ca -ojsonpath='{.data.ca.bundle\.crt}'| openssl x509 -in - -text -noout | egrep -A4 issuer
+----
+
+. Backup Istio information (if present).
++
+IMPORTANT: There is a bug whereby upgrading the Istio operator would cause custom routes in the `istio-system` namespace to disappear, hence we need to backup custom routes (if any) before the upgrade.
++
+[source,bash]
+----
+$ oc project istio-system
+$ oc get svc
+$ oc get routes
+$ oc get routes -n istio-system | wc -l
+$ oc get routes istio-ingressgateway -o jsonpath={.spec} | jq .
+
+$ for i in `oc get routes -n istio-system --no-headers | awk '{print $1}'`
+do
+oc get routes $i -oyaml -n istio-system > $i.yaml
+done;
+----
+
+=== Cluster Upgrade Steps
+==== Operator Upgrade
+Once the pre-flight checks have been verified, apply the new IDMS/ITMS and CatalogSources. Operators will automatically upgrade if Approval Strategy is Automatic.
+
+For operators that do not upgrade automatically:
+* Check if new upgrade channel is being selected.
+* Verify that install plan is set to "Automatic".
++
+[source,bash,subs="attributes+"]
+----
+# Apply IDMS/ITMS first before CatalogSource (oc-mirror v2 cluster-resources)
+$ oc apply -f idms-oc-mirror.yaml
+$ oc apply -f itms-oc-mirror.yaml
+$ oc apply -f cs-redhat-operator-index-v{ocp_version_dash_format}.yaml
+$ oc apply -f cs-certified-operator-index-v{ocp_version_dash_format}.yaml
+$ oc apply -f cc-redhat-operator-index-v{ocp_version_dash_format}.yaml
+$ oc apply -f cc-certified-operator-index-v{ocp_version_dash_format}.yaml
+----
+
+==== Cluster Upgrade Manifests
+[source,bash,subs="attributes+"]
+----
+# Apply signature ConfigMap before initiating upgrade (required for disconnected upgrades).
+$ oc apply -f signature-configmap.yaml
+
+# Get mirror registry URL / pull-secret
+$ oc extract secret/pull-secret -n openshift-config --to=-
+
+# Acknowledge any API removal/updates if upgrading minor version (example below)
+$ oc -n openshift-config patch cm admin-acks --patch '{"data":{"ack-4.13-kube-1.27-api-removals-in-4.14":"true"}}' --type=merge
+
+# Perform upgrade using the release image digest from the mirrored payload
+$ oc adm upgrade --allow-explicit-upgrade --to-image \
+{ocp_mirror_registry_server}:8443/openshift/release-images@sha256:<XXX>
+----
+
+NOTE: On OpenShift Container Platform 4.21+, prefer mirroring with oc-mirror plugin v2 so that release image Sigstore signatures are included. If signatures are missing, CVO pods may fail after upgrade.
+
+==== Cluster Upgrade Progress
+To check on cluster upgrade progress.
+[source,bash]
+----
+$ watch "oc get co,clusterversion,mcp;oc get no|grep -i Sched"
+----
+
+To check on MCP rollout progress, and if any misconfigured PodDisruptionBudget is preventing the MCP from progressing.
+[source,bash]
+----
+$ oc logs -f machine-config-controller-xxxxxx-xxxxx -n openshift-machine-config-operator
+----
+
+=== MachineConfigPool Tips
+==== Upgrading multiple versions at one go
+If you are upgrading multiple versions at one go (e.g. 4.14.A -> 4.14.B -> 4.15.X), pause all non-master pools and only upgrade the master nodes first to save time.
+
+Since master nodes are the ones that hosts your Kubernetes control plane components, only they require the reboot/rollout process during cluster upgrades.
+
+Worker nodes only host your application pods, so they are not as critical. Once the master nodes are up to the desired version, then you can proceed to unpause the MCP pools.
+[source,bash]
+----
+$ oc edit mcp [worker/infra/egress/router]
+
+...
+paused: false     <--- change to true
+...
+----
+
+==== Allow MCP update to progress faster
+IMPORTANT: THIS IS NOT RECOMMENDED (ESPECIALLY IN PRODUCTION ENVIRONMENTS), AS WORKER NODES MIGHT HAVE APPLICATIONS RUNNING.
+If there are too many NotReady/SchedulingDisabled state, applications pods will go into pending state which will cause application downtime.
+
+To allow MCP update to progress faster, increase the `maxUnavailable` count. Remember to set it back to 1 once the update is complete.
+[source,bash]
+----
+$ oc edit mcp <mcp_name>
+
+...
+spec:
+  maxUnavailable: 1   #change to desired number
+----

@@ -1,0 +1,156 @@
+== Relocating the Default Podman Storage Location
+[TIP]
+====
+This step is optional but highly recommended to prevent container images and layers from exhausting space on your system partitions, especially if a dedicated partition has already been provisioned.
+====
+By default, Podman storage is located in `~/.local/share/containers` for non-root users and `/var/lib/containers` for the root user.
+
+Since the `{ocp_mirror_registry_dir}` directory will be configured to accommodate the storage required for mirroring, it is recommended to relocate the default Podman storage location there as well.
+
+NOTE: Podman storage is placed in the `{ocp_mirror_registry_dir}/containers` subdirectory, so it does not share the top-level directory with the mirror registry (`--quayRoot`) and the oc-mirror cache.
+
+=== Creating a Dedicated Partition for Mirror Registry
+NOTE: Run these steps on each mirror registry server. Replace `/dev/vdX` with the dedicated block device for the registry.
+
+. Initialize the physical volume on the dedicated block device.
++
+[source,bash]
+----
+$ sudo pvcreate /dev/vdX
+----
+
+. Create the `vg_registry` volume group using the initialized physical volume.
++
+[source,bash]
+----
+$ sudo vgcreate vg_registry /dev/vdX
+----
+
+. Create the `lv_registry` logical volume allocating 100% of the free space in the volume group.
++
+[source,bash]
+----
+$ sudo lvcreate -l 100%VG -n lv_registry vg_registry
+----
+
+. Format the new logical volume with the XFS file system.
++
+[source,bash]
+----
+$ sudo mkfs.xfs /dev/vg_registry/lv_registry
+----
+
+. Create the mount point directory for the registry storage.
++
+[source,bash,subs="attributes+"]
+----
+$ sudo mkdir -pv {ocp_mirror_registry_dir}
+----
+
+. Mount the logical volume to the newly created directory.
++
+[source,bash,subs="attributes+"]
+----
+$ sudo mount /dev/vg_registry/lv_registry {ocp_mirror_registry_dir}
+----
+
+. Verify that the file system is mounted correctly and displays the expected size and type.
++
+[source,bash]
+----
+$ df -Th
+----
+
+. Append the mount configuration to `/etc/fstab` to ensure the logical volume mounts automatically at boot.
++
+[source,bash,subs="attributes+"]
+----
+$ sudo vi /etc/fstab
+
+...
+/dev/mapper/vg_registry-lv_registry {ocp_mirror_registry_dir} xfs defaults 0 0
+----
+
+. Reload systemd and confirm that the `/etc/fstab` entry mounts without errors.
++
+[source,bash,subs="attributes+"]
+----
+$ sudo systemctl daemon-reload
+$ sudo mount -a
+$ df -Th {ocp_mirror_registry_dir}
+----
+
+=== Relocation for Non-Root Users
+. Change standard directory permissions to `755` and ownership to the non-root user for `{ocp_mirror_registry_dir}` directory.
++
+[source,bash,subs="attributes+"]
+----
+$ sudo chmod -R 755 {ocp_mirror_registry_dir}
+$ sudo chown -R $(id -un):$(id -gn) {ocp_mirror_registry_dir}
+----
+
+. Apply the SELinux context from the default Podman storage path to the `{ocp_mirror_registry_dir}` directory.
++
+[source,bash,subs="attributes+"]
+----
+$ sudo semanage fcontext -a -t container_file_t "{ocp_mirror_registry_dir}(/.*)?"
+----
+
+. Restore the security context for the new directory.
++
+[source,bash,subs="attributes+"]
+----
+$ sudo restorecon -R -v {ocp_mirror_registry_dir}
+----
+
+. Update the `~/.config/containers/storage.conf` file with the updated `graphRoot` path.
++
+[source,bash,subs="attributes+"]
+----
+$ mkdir -pv ~/.config/containers/ {ocp_mirror_registry_dir}/containers
+
+$ vi ~/.config/containers/storage.conf
+[storage]
+driver = "overlay"
+graphroot = "{ocp_mirror_registry_dir}/containers"
+----
+
+. Verify that the new Podman storage location is correctly configured.
++
+[source,bash]
+----
+$ podman info | grep -i "graphRoot"
+----
+
+=== Relocation for Root User
+. Apply the SELinux context from the default Podman storage path to the new directory.
++
+[source,bash,subs="attributes+"]
+----
+$ sudo mkdir -p {ocp_mirror_registry_dir}/containers
+$ sudo semanage fcontext -a -e /var/lib/containers {ocp_mirror_registry_dir}/containers
+----
+
+. Restore the security context for the new directory.
++
+[source,bash,subs="attributes+"]
+----
+$ sudo restorecon -R -v {ocp_mirror_registry_dir}/containers
+----
+
+. Modify `storage.conf` and update the `graphRoot` path to the new directory.
++
+[source,bash,subs="attributes+"]
+----
+$ sudo vi /etc/containers/storage.conf
+
+...
+graphroot = "{ocp_mirror_registry_dir}/containers"
+----
+
+. Verify that the new Podman storage location is correctly configured.
++
+[source,bash]
+----
+$ podman info | grep -i "graphRoot"
+----

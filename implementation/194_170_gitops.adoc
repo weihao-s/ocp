@@ -1,0 +1,61 @@
+== Red Hat OpenShift GitOps (ArgoCD)
+
+=== Installing the GitOps Operator
+. In the OpenShift Container Platform web console, navigate to **Ecosystem** → **Software Catalog**.
+. Search for and select **Red Hat OpenShift GitOps**, then click **Install**.
+. Set the **Installation Mode** to **All namespaces on the cluster**.
+. Ensure the **Installed Namespace** is set to `openshift-gitops-operator`. If the namespace does not exist, it will be created during installation.
+. Ensure the **Update Channel** is set to **latest** and the **Approval Strategy** is set to **Automatic**.
+. Select **Enable Operator recommended cluster monitoring on this Namespace**. This applies the `openshift.io/cluster-monitoring: "true"` label required for metric scraping.
+. Click **Install**.
+. Verify the installation by navigating to the **Ecosystem** → **Installed Operators** page.
+. Ensure that **Red Hat OpenShift GitOps** is listed in the `openshift-gitops-operator` namespace with a status of **Succeeded**.
+
+=== Configuring the Argo CD Instance
+. Upon successful installation of the operator, an ArgoCD instance will be created automatically.
+Run the default ArgoCD instance on infra nodes, with taints & tolerations, through the `GitopsService` resource. Tolerations added directly to the ArgoCD instance are overwritten by the operator.
++
+[source,bash]
+----
+$ oc patch gitopsservice cluster --type merge \
+  -p '{"spec":{"runOnInfra":true,"tolerations":[{"effect":"NoSchedule","key":"node-role.kubernetes.io/infra","operator":"Exists"}]}}'
+gitopsservice.pipelines.openshift.io/cluster patched
+----
+
+. Verify the new changes.
++
+[source,bash]
+----
+$ oc get pods -n openshift-gitops -o wide
+----
+
+. On the top right of your console webpage, click on the square and then **Cluster Argo CD**. The login page of the Argo CD UI is displayed in a new window.
+. Click on **Log In Via OpenShift** and use the same cluster credentials to access ArgoCD.
+
+. By default, if you are logged into ArgoCD using Red Hat SSO (RH SSO), you are a read-only user.
+You can change and manage the user level access by modifying the ArgoCD instance.
++
+[source,bash]
+----
+$ oc edit ArgoCD openshift-gitops -n openshift-gitops
+
+...
+  rbac:
+    defaultPolicy: ""
+    policy: |
+      g, system:cluster-admins, role:admin
+      g, cluster-admins, role:admin
+      g, <OCP-USER>, role:admin
+    scopes: '[groups]'
+...
+
+argocd.argoproj.io/openshift-gitops edited
+----
+
+. Configure the ArgoCD instance to use the cluster’s default ingress controller certificate.
++
+[source,bash]
+----
+$ oc -n openshift-gitops patch argocd/openshift-gitops --type=merge -p='{"spec":{"server":{"route":{"enabled":true,"tls":{"insecureEdgeTerminationPolicy":"Redirect","termination":"reencrypt"}}}}}'
+argocd.argoproj.io/openshift-gitops patched
+----

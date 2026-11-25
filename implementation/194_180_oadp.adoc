@@ -1,0 +1,283 @@
+== OpenShift APIs for Data Protection (OADP)
+
+=== Installing the OADP Operator
+. In the OpenShift Container Platform web console, navigate to **Ecosystem** → **Software Catalog**.
+. Search for and select **OADP Operator**, then click **Install**.
+. Set the **Installation Mode** to **A specific namespace on the cluster**.
+. Ensure the **Installed Namespace** is set to `openshift-adp`. If the namespace does not exist, it will be created during installation.
+. Ensure the **Update Channel** is set to **stable** and the **Approval Strategy** is set to **Automatic**.
+. Click **Install**.
+. Verify the installation by navigating to the **Ecosystem** → **Installed Operators** page.
+. Ensure that **OADP Operator** is listed in the `openshift-adp` namespace with a status of **Succeeded**.
+
+=== Creating the Object Storage Credentials
+. Create a file called `credentials-velero` consisting of your Object Storage credentials.
++
+[source,bash]
+----
+$ vi credentials-velero
+
+[default]
+aws_access_key_id=<AWS_ACCESS_KEY_ID>
+aws_secret_access_key=<AWS_SECRET_ACCESS_KEY>
+----
+
+. Create a `Secret` named `cloud-credentials`, with reference to the `credentials-velero` file.
++
+[source,bash]
+----
+$ oc create secret generic cloud-credentials -n openshift-adp --from-file cloud=credentials-velero
+----
+
+. Label the CSI `VolumeSnapshotClass` that OADP should use for snapshots.
++
+[source,bash]
+----
+$ oc get volumesnapshotclass
+$ oc label volumesnapshotclass <volumesnapshotclass-name> velero.io/csi-volumesnapshot-class="true"
+----
+
+=== DataProtectionApplication
+==== AWS S3 / S3-compatible
+. Create the `DataProtectionApplication`. Replace the `s3Url`, `bucket` and `region` values with your object storage details.
++
+[source,yaml]
+----
+$ vi oadp-dpa.yaml
+
+apiVersion: oadp.openshift.io/v1alpha1
+kind: DataProtectionApplication
+metadata:
+  name: oadp-dpa
+  namespace: openshift-adp
+spec:
+  backupLocations:
+    - velero:
+        config:
+          insecureSkipTLSVerify: 'true'
+          profile: default
+          region: us-east-1
+          s3ForcePathStyle: 'true'
+          s3Url: 'https://<your.s3.url.here>'
+        credential:
+          key: cloud
+          name: cloud-credentials
+        default: true
+        objectStorage:
+          bucket: openshift-bucket-backup
+          prefix: velero
+        provider: aws
+  configuration:
+    nodeAgent:
+      enable: true
+      uploaderType: kopia
+    velero:
+      defaultPlugins:
+        - openshift
+        - aws
+        - csi
+        - kubevirt
+      defaultSnapshotMoveData: true
+      defaultVolumesToFSBackup: false
+      featureFlags:
+      - EnableCSI
+  snapshotLocations:
+    - velero:
+        config:
+          profile: default
+          region: us-east-1
+        provider: aws
+----
++
+[source,bash]
+----
+$ oc apply -f oadp-dpa.yaml
+----
+
+. Once the `DataProtectionApplication` CR is created, ensure that your `BackupStorageLocation` phase status is `Available`.
++
+[source,bash]
+----
+$ oc get BackupStorageLocation -n openshift-adp
+NAME             PHASE       LAST VALIDATED   AGE   DEFAULT
+oadp-dpa-1       Available   60s              11m   true
+----
+
+=== Enabling self-signed CA certificates
+If self-signed CA certificates are used, you must enable a self-signed CA certificate for object storage by editing the `DataProtectionApplication` custom resource (CR) manifest to prevent a `certificate signed by unknown authority error`.
+
+. Edit the `spec.backupLocations.velero.objectStorage.caCert` parameter and `spec.backupLocations.velero.config` parameters of the `DataProtectionApplication` CR manifest:
++
+[source,yaml]
+----
+apiVersion: oadp.openshift.io/v1alpha1
+kind: DataProtectionApplication
+metadata:
+  name: oadp-dpa
+  namespace: openshift-adp
+spec:
+# ...
+  backupLocations:
+    - velero:
+        provider: aws
+        default: true
+        objectStorage:
+          bucket: <bucket>
+          prefix: <prefix>
+          caCert: <base64_encoded_cert_string>
+        config:
+          insecureSkipTLSVerify: "false"
+# ...
+----
++
+NOTE: Do not add a `name` to the backup location. Without a name, the `BackupStorageLocation` keeps the name `oadp-dpa-1`, which the `Backup` and `Schedule` CRs reference. Set `insecureSkipTLSVerify` to `"false"` once the CA certificate is provided.
+
+. Apply the updated `DataProtectionApplication` and confirm that the `BackupStorageLocation` is still `Available`.
++
+[source,bash]
+----
+$ oc apply -f oadp-dpa.yaml
+$ oc get backupstoragelocation -n openshift-adp
+----
+
+=== Backup
+==== Creating a backup
+. Create a `Backup` CR, and specify the namespace to backup.
++
+[source,yaml]
+----
+$ vi backup.yaml
+
+apiVersion: velero.io/v1
+kind: Backup
+metadata:
+  name: <backup>
+  namespace: openshift-adp
+spec:
+  csiSnapshotTimeout: 10m0s
+  defaultVolumesToFsBackup: false
+  includedNamespaces:
+  - <namespace-to-backup>
+  itemOperationTimeout: 4h0m0s
+  snapshotMoveData: true
+  storageLocation: oadp-dpa-1
+  ttl: 720h0m0s
+  volumeSnapshotLocations:
+  - oadp-dpa-1
+----
++
+[source,bash]
+----
+$ oc apply -f backup.yaml
+----
+
+. Verify that the snapshot data is successfully transferred to the remote object store by monitoring the `status.phase` field of the `DataUpload` CR.
++
+[source,bash]
+----
+$ oc get datauploads -A
+----
+
+. Verify that the status of the `Backup` CR is `Completed`:
++
+[source,bash]
+----
+$ oc get backup -n openshift-adp <backup> -o jsonpath='{.status.phase}'
+----
+
+==== Deleting an existing backup
+. `DeleteBackupRequest` is a request to delete one or more backups.
++
+[source,yaml]
+----
+$ vi delete-backup.yaml
+
+apiVersion: velero.io/v1
+kind: DeleteBackupRequest
+metadata:
+  name: deletebackuprequest
+  namespace: openshift-adp
+spec:
+  backupName: <backup>
+----
++
+[source,bash]
+----
+$ oc apply -f delete-backup.yaml
+----
+
+==== Schedule backups
+The schedule operation allows you to create a backup of your data at a specified time, defined by a Cron expression.
+
+. To schedule a backup, create a `Schedule` CR and specify the `Template` of the Backup to be run on the provided schedule.
++
+[source,yaml]
+----
+$ vi schedule.yaml
+
+apiVersion: velero.io/v1
+kind: Schedule
+metadata:
+  name: <schedule>
+  namespace: openshift-adp
+spec:
+  template:
+    volumeSnapshotLocations:
+    - oadp-dpa-1
+    includedNamespaces:
+    - <namespace-to-backup>
+    defaultVolumesToFsBackup: false
+    csiSnapshotTimeout: 10m0s
+    ttl: 720h0m0s
+    storageLocation: oadp-dpa-1
+    snapshotMoveData: true
+    itemOperationTimeout: 4h0m0s
+  schedule: '0 2 * * *'
+----
++
+[source,bash]
+----
+$ oc apply -f schedule.yaml
+----
+
+. Verify that a backup with a generated name is created after one cycle of the schedule.
++
+[source,bash]
+----
+$ oc get Backups -n openshift-adp
+
+NAME                      AGE
+schedule-20240502075106   36s
+----
+
+=== Restoring
+. Create a `Restore` CR, and specify the `Backup` CR to restore.
++
+[source,yaml]
+----
+$ vi restore.yaml
+
+apiVersion: velero.io/v1
+kind: Restore
+metadata:
+  name: <restore>
+  namespace: openshift-adp
+spec:
+  backupName: <backup>
+----
++
+[source,bash]
+----
+$ oc apply -f restore.yaml
+----
+
+. Verify that the status of the `Restore` CR is `Completed`, and that the restored resources are present.
++
+[source,bash]
+----
+$ oc get restore -n openshift-adp <restore> -o jsonpath='{.status.phase}'
+$ oc get all -n <namespace-to-backup>
+----
+
+=== FAQ
+You may refer to the full link:https://access.redhat.com/articles/5456281[OpenShift APIs for Data Protection (OADP) FAQ here].

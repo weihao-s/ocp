@@ -1,0 +1,169 @@
+== Monitoring
+
+=== Cluster Monitoring Configurations
+. To configure the monitoring stack to run on infra nodes and utilize the newly created local storage, create the `cluster-monitoring-config` ConfigMap with the following settings.
++
+NOTE: Replace `<STORAGECLASS>` with a block StorageClass, for example `ocs-storagecluster-ceph-rbd` (ODF) or `lvms-csi` (LVMS).
++
+[source,yaml]
+----
+$ vi cluster-monitoring-config.yaml
+
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cluster-monitoring-config
+  namespace: openshift-monitoring
+data:
+  config.yaml: |
+    enableUserWorkload: true
+    prometheusOperator:
+      tolerations:
+      - key: "node-role.kubernetes.io/infra"
+        operator: "Exists"
+        effect: "NoSchedule"
+      nodeSelector:
+        node-role.kubernetes.io/infra: ""
+    prometheusK8s:
+      volumeClaimTemplate:
+        spec:
+          storageClassName: <STORAGECLASS>
+          resources:
+            requests:
+              storage: 500Gi
+      retention: 15d
+      retentionSize: 450GB
+      tolerations:
+      - key: "node-role.kubernetes.io/infra"
+        operator: "Exists"
+        effect: "NoSchedule"
+      nodeSelector:
+        node-role.kubernetes.io/infra: ""
+    alertmanagerMain:
+      volumeClaimTemplate:
+        spec:
+          storageClassName: <STORAGECLASS>
+          resources:
+            requests:
+              storage: 10Gi
+      tolerations:
+      - key: "node-role.kubernetes.io/infra"
+        operator: "Exists"
+        effect: "NoSchedule"
+      nodeSelector:
+        node-role.kubernetes.io/infra: ""
+    kubeStateMetrics:
+      tolerations:
+      - key: "node-role.kubernetes.io/infra"
+        operator: "Exists"
+        effect: "NoSchedule"
+      nodeSelector:
+        node-role.kubernetes.io/infra: ""
+    telemeterClient:
+      tolerations:
+      - key: "node-role.kubernetes.io/infra"
+        operator: "Exists"
+        effect: "NoSchedule"
+      nodeSelector:
+        node-role.kubernetes.io/infra: ""
+    metricsServer:
+      tolerations:
+      - key: "node-role.kubernetes.io/infra"
+        operator: "Exists"
+        effect: "NoSchedule"
+      nodeSelector:
+        node-role.kubernetes.io/infra: ""
+    openshiftStateMetrics:
+      tolerations:
+      - key: "node-role.kubernetes.io/infra"
+        operator: "Exists"
+        effect: "NoSchedule"
+      nodeSelector:
+        node-role.kubernetes.io/infra: ""
+    thanosQuerier:
+      tolerations:
+      - key: "node-role.kubernetes.io/infra"
+        operator: "Exists"
+        effect: "NoSchedule"
+      nodeSelector:
+        node-role.kubernetes.io/infra: ""
+----
++
+[source,bash]
+----
+$ oc apply -f cluster-monitoring-config.yaml
+configmap/cluster-monitoring-config created
+----
+
+. Verify that the monitoring pods are rescheduled onto the infra nodes and that the persistent volumes are bound.
++
+[source,bash]
+----
+$ oc get pods -n openshift-monitoring -o wide
+$ oc get pvc -n openshift-monitoring
+----
+
+=== AlertManager
+. To allow AlertManager to forward cluster alert via SMTP relay, configure the `alertmanager-main` secret to include your SMTP server, sender and receiver email.
++
+[source,yaml,subs="attributes+"]
+----
+$ vi alertmanager.yaml
+
+global:
+  resolve_timeout: 5m
+  smtp_smarthost: <SMTP-IP>:25
+  smtp_from: <SMTP-EMAIL@example.com>
+  smtp_require_tls: false
+inhibit_rules:
+- equal:
+  - namespace
+  - alertname
+  source_matchers:
+  - severity = critical
+  target_matchers:
+  - severity =~ warning|info
+- equal:
+  - namespace
+  - alertname
+  source_matchers:
+  - severity = warning
+  target_matchers:
+  - severity = info
+receivers:
+- name: Default
+- name: Watchdog
+- name: Critical
+  email_configs:
+   - to: <SEND-ALERT-TO-EMAIL@example.com>
+     headers:
+       subject: 'CRITICAL OCP Alerts for {ocp_name} cluster'
+- name: Email
+  email_configs:
+   - to: <SEND-ALERT-TO-EMAIL@example.com>
+     headers:
+       subject: 'OCP Alerts for {ocp_name} cluster'
+route:
+  group_by:
+  - namespace
+  group_interval: 5m
+  group_wait: 30s
+  receiver: Default
+  repeat_interval: 24h
+  routes:
+  - matchers:
+    - alertname = Watchdog
+    receiver: Watchdog
+  - matchers:
+    - severity = critical
+    receiver: Critical
+  - matchers:
+    - severity = warning
+    receiver: Email
+----
++
+[source,bash]
+----
+$ oc set data secret/alertmanager-main -n openshift-monitoring --from-file alertmanager.yaml=alertmanager.yaml
+secret/alertmanager-main data updated
+----

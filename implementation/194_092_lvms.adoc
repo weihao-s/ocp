@@ -1,0 +1,82 @@
+== Logical Volume Manager Storage (LVMS)
+LVMS (TopoLVM) takes unused disks on the OpenShift nodes, builds a volume group, and exposes the `lvms-csi` StorageClass for filesystem and block volumes. The `LVMCluster` device selector claims those disks directly. No Local Storage Operator, `LocalVolumeSet`, or OpenShift Data Foundation cluster is required.
+
+=== Installing the LVMS Operator
+. In the OpenShift Container Platform web console, navigate to **Ecosystem** → **Software Catalog**.
+. Search for and select **LVM Storage**, then click **Install**.
+. Set the **Installation Mode** to **A specific namespace on the cluster**.
+. Ensure the **Installed Namespace** is set to `openshift-lvm-storage`. If the namespace does not exist, it will be created during installation.
+. Ensure the **Update Channel** is set to **{lvms_channel}** and the **Approval Strategy** is set to **Automatic**.
+. Click **Install**.
+. Verify the installation by navigating to the **Ecosystem** → **Installed Operators** page.
+. Ensure that **LVM Storage** is listed in the `openshift-lvm-storage` namespace with a status of **Succeeded**.
+
+=== Creating the LVMCluster
+Use the by-id path of each unused data disk. Leave the operating system disk out of the device selector. Each `scsi-` symlink exists on only one node. Put both names under `optionalPaths`. Each node uses the path it has. `paths` with one disk fails the other node with `lstat ... no such file or directory`.
+
+. List `/dev/disk/by-id` on each infra node (the example assumes two; add one path per infra node). Ignore `-part` links. Copy one `scsi-` name from each node.
++
+[source,bash]
+----
+$ for node in $(oc get nodes -l node-role.kubernetes.io/infra -o name); do
+  echo "===== ${node#node/} ====="
+  oc debug "$node" -T -- chroot /host ls -l /dev/disk/by-id
+done
+----
+
+. Create the `LVMCluster`. `default: true` on the device class named `csi` creates the `lvms-csi` StorageClass. The toleration lets `vg-manager` run on the infra taint. The `nodeSelector` keeps the volume group on both infra nodes.
++
+[source,yaml]
+----
+$ vi lvmcluster.yaml
+
+apiVersion: lvm.topolvm.io/v1alpha1
+kind: LVMCluster
+metadata:
+  name: lvmcluster
+  namespace: openshift-lvm-storage
+spec:
+  tolerations:
+  - effect: NoSchedule
+    key: node-role.kubernetes.io/infra
+    operator: Exists
+  storage:
+    deviceClasses:
+    - default: true
+      deviceSelector:
+        optionalPaths:
+        - /dev/disk/by-id/<DISK_ID_NODE_1>
+        - /dev/disk/by-id/<DISK_ID_NODE_2>
+        # add one by-id path per infra node, e.g. <DISK_ID_NODE_3>
+      fstype: xfs
+      name: csi
+      nodeSelector:
+        nodeSelectorTerms:
+        - matchExpressions:
+          - key: node-role.kubernetes.io/infra
+            operator: Exists
+----
++
+[source,bash]
+----
+$ oc apply -f lvmcluster.yaml
+lvmcluster.lvm.topolvm.io/lvmcluster created
+----
+
+=== Verifying the StorageClasses
+. Confirm the LVMS StorageClass is available.
++
+[source,bash]
+----
+$ oc get sc lvms-csi
+$ oc get lvmcluster -n openshift-lvm-storage
+$ oc get pods -n openshift-lvm-storage
+----
++
+The `LVMCluster` is ready when its status is `Ready` and a `vg-manager` pod runs on each selected node.
++
+[source,bash]
+----
+$ oc get lvmcluster lvmcluster -n openshift-lvm-storage -o jsonpath='{.status.state}{"\n"}'
+Ready
+----

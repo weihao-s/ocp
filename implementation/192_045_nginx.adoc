@@ -1,0 +1,177 @@
+== Load Balancer (NGINX)
+An external Layer 4 load balancer is required to manage traffic for the OpenShift Ingress (`*.apps`), the OpenShift API, and the OpenShift Internal API (`api-int`) endpoints.
+
+**NGINX** will be used to fulfill this requirement. The following steps demonstrate how to configure the `NGINX` service.
+
+[NOTE]
+====
+While this guide focuses on **NGINX**, you may substitute it with any load balancing solution (e.g., F5 or NGINX) provided it supports **Layer 4 (TCP) Passthrough**. The load balancer must forward SSL traffic without termination to allow the cluster nodes to manage their own SSL handshakes.
+====
+
+[IMPORTANT]
+====
+Setting up the NGINX load balancer is out of scope for Red Hat during this deployment and is documented here for reference only.
+====
+
+. On your NGINX node, install and start the `nginx` service.
++
+[source,bash]
+----
+$ sudo dnf install nginx nginx-mod-stream
+$ sudo systemctl enable --now nginx
+----
+
+. Enable the `httpd_can_network_connect` SELinux boolean and register the non-standard OpenShift ports (`6443` and `22623`) to allow NGINX to proxy traffic to the backend nodes.
++
+[source,bash]
+----
+$ sudo setsebool -P httpd_can_network_connect on
+$ sudo semanage port -a -t http_port_t -p tcp 6443
+$ sudo semanage port -a -t http_port_t -p tcp 22623
+----
+
+. Verify that the `httpd_can_network_connect` boolean is enabled and that all targeted proxy ports (`80`, `443`, `6443`, and `22623`) are properly recognized under the `http_port_t` policy context.
++
+[source,bash]
+----
+$ getsebool httpd_can_network_connect
+httpd_can_network_connect --> on
+
+$ semanage port -l | grep -E '^http_port_t'
+http_port_t                    tcp      6443, 22623, 80, 443, 488, 8008, 8009, 8443, 9000
+----
+
+. Configure the firewall to allow traffic for the OpenShift API, Machine Config server, and application ingress.
++
+[source,bash]
+----
+$ sudo firewall-cmd --add-port={80,443,6443,22623}/tcp --permanent 
+$ sudo firewall-cmd --reload
+----
+
+. Backup the original NGINX configuration file.
++
+[source,bash]
+----
+$ cp /etc/nginx/nginx.conf /etc/nginx/nginx.conf-BAK
+----
+
+. Configure the `/etc/nginx/nginx.conf` file to match your cluster requirements.
++
+IMPORTANT: If your environment uses segregated load balancers (e.g., splitting traffic between external, internal, and wildcard ingress), adjust the frontend and backend definitions accordingly.
++
+[source,bash,subs="attributes+"]
+----
+$ vi /etc/nginx/nginx.conf
+
+# Load stream module on RHEL
+load_module /usr/lib64/nginx/modules/ngx_stream_module.so;
+
+user nginx;
+worker_processes auto;
+error_log /var/log/nginx/error.log notice;
+pid /var/run/nginx.pid;
+
+events {
+    worker_connections 32768;
+    multi_accept on;
+}
+
+# Layer 4 TCP Load Balancing
+stream {
+    upstream ocp_api {
+        server {ocp_node1_ip}:6443;
+        server {ocp_node2_ip}:6443;
+        server {ocp_node3_ip}:6443;
+    }
+
+    upstream ocp_machine_config {
+        server {ocp_node1_ip}:22623;
+        server {ocp_node2_ip}:22623;
+        server {ocp_node3_ip}:22623;
+    }
+
+    upstream ocp_https {
+        server {ocp_node1_ip}:443;
+        server {ocp_node2_ip}:443;
+        server {ocp_node3_ip}:443;
+    }
+
+    upstream ocp_http {
+        server {ocp_node1_ip}:80;
+        server {ocp_node2_ip}:80;
+        server {ocp_node3_ip}:80;
+    }
+
+    server {
+        listen 6443;
+        proxy_pass ocp_api;
+        proxy_timeout 30m;
+        proxy_connect_timeout 5s;
+    }
+
+    server {
+        listen 22623;
+        proxy_pass ocp_machine_config;
+        proxy_timeout 10m;
+        proxy_connect_timeout 5s;
+    }
+
+    server {
+        listen 443;
+        proxy_pass ocp_https;
+        ssl_preread on; 
+        proxy_timeout 10m;
+        proxy_connect_timeout 5s;
+	proxy_socket_keepalive on;
+    }
+
+    # Application HTTP
+    server {
+        listen 80;
+        proxy_pass ocp_http;
+        proxy_timeout 1m;
+        proxy_connect_timeout 5s;
+    }
+}
+----
+
+. Check for any syntax errors in the configuration file.
++
+[source,bash]
+----
+$ nginx -t
+nginx: the configuration file /etc/nginx/nginx.conf syntax is ok
+nginx: configuration file /etc/nginx/nginx.conf test is successful
+----
+
+. Restart and verify that the `nginx` service is running with the new changes.
++
+[source,bash]
+----
+$ sudo systemctl restart nginx
+
+$ systemctl status nginx
+● nginx.service - The nginx HTTP and reverse proxy server
+     Loaded: loaded (/usr/lib/systemd/system/nginx.service; enabled; preset: disabled)
+     Active: active (running) since Thu 2026-01-01 00:00:00 UTC; 1min ago
+    Process: 4101 ExecStartPre=/usr/sbin/nginx -t (code=exited, status=0/SUCCESS)
+   Main PID: 4102 (nginx)
+      Tasks: 3 (limit: 22384)
+     Memory: 6.8M
+        CPU: 450ms
+     CGroup: /system.slice/nginx.service
+             ├─4102 nginx: master process /usr/sbin/nginx
+             └─4103 nginx: worker process
+----
+
+. Verify that NGINX is listening for incoming traffic on ports `80`, `443`, `6443`, and `22623`.
++
+[source,bash]
+----
+$ sudo ss -tlnp | grep nginx | grep -E '80|443|6443|22623'
+LISTEN 0      511          0.0.0.0:443        0.0.0.0:* users:(("nginx",pid=4103,fd=7),("nginx",pid=4102,fd=7))
+LISTEN 0      511          0.0.0.0:22623      0.0.0.0:* users:(("nginx",pid=4103,fd=9),("nginx",pid=4102,fd=9))
+LISTEN 0      511          0.0.0.0:6443       0.0.0.0:* users:(("nginx",pid=4103,fd=8),("nginx",pid=4102,fd=8))
+LISTEN 0      511          0.0.0.0:80         0.0.0.0:* users:(("nginx",pid=4103,fd=6),("nginx",pid=4102,fd=6))
+----

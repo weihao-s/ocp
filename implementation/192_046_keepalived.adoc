@@ -1,0 +1,222 @@
+== Keepalived (High Availability)
+Keepalived manages a **Virtual IP (VIP)** that floats between multiple nodes, ensuring that cluster endpoints remain accessible even if a single load balancer instance fails. If the primary node becomes unavailable, Keepalived automatically shifts the VIP to a standby node.
+
+Setting up Keepalived is required for high-availability (HA) configurations of the mirror registry and load balancer.
+
+. On your mirror registry and NGINX load balancer nodes, install the `keepalived` service.
++
+[source,bash]
+----
+$ sudo dnf install keepalived
+----
+
+. Backup the original `keepalived` configuration file.
++
+[source,bash]
+----
+$ sudo cp /etc/keepalived/keepalived.conf /etc/keepalived/keepalived.conf-BAK
+----
+
+. Configure the `/etc/keepalived/keepalived.conf` file for both active and backup nodes across the Mirror Registry and NGINX instances.
++
+*Mirror Registry*
++
+[source,bash]
+----
+$ sudo vi /etc/keepalived/keepalived.conf
+
+# Mirror Registry Active
+vrrp_script chk_quay_health {
+    script "curl -skf https://127.0.0.1:8443/health/instance"
+    interval 2
+}
+
+vrrp_instance VI_1 {
+    state MASTER
+    interface enp1s0
+    virtual_router_id 51
+    priority 200
+    advert_int 1
+
+    unicast_src_ip 10.0.20.6
+    unicast_peer {
+        10.0.20.22
+    }
+
+    authentication {
+        auth_type PASS
+        auth_pass password
+    }
+
+    virtual_ipaddress {
+        10.0.20.30
+    }
+
+    track_script {
+        chk_quay_health
+    }
+}
+----
++
+[source,bash]
+----
+$ sudo vi /etc/keepalived/keepalived.conf
+
+# Mirror Registry Backup
+vrrp_script chk_quay_health {
+    script "curl -skf https://127.0.0.1:8443/health/instance"
+    interval 2
+}
+
+vrrp_instance VI_1 {
+    state BACKUP
+    interface enp1s0
+    virtual_router_id 51
+    priority 101
+    advert_int 1
+
+    unicast_src_ip 10.0.20.22
+    unicast_peer {
+        10.0.20.6
+    }
+
+    authentication {
+        auth_type PASS
+        auth_pass password
+    }
+
+    virtual_ipaddress {
+        10.0.20.30
+    }
+
+    track_script {
+        chk_quay_health
+    }
+}
+----
++
+*NGINX*
++
+[source,bash]
+----
+$ sudo vi /etc/keepalived/keepalived.conf
+
+#NGINX Active
+vrrp_script chk_nginx_health {
+    script "pidof nginx"
+    interval 2
+}
+
+vrrp_instance VI_1 {
+    state MASTER
+    interface enp1s0
+    virtual_router_id 52
+    priority 200
+    advert_int 1
+
+    unicast_src_ip 10.0.20.8
+    unicast_peer {
+        10.0.20.23
+    }
+
+    authentication {
+        auth_type PASS
+        auth_pass password
+    }
+
+    virtual_ipaddress {
+        10.0.20.31
+    }
+
+    track_script {
+        chk_nginx_health
+    }
+}
+----
++
+[source,bash]
+----
+$ sudo vi /etc/keepalived/keepalived.conf
+
+#NGINX Backup
+vrrp_script chk_nginx_health {
+    script "pidof nginx"
+    interval 2
+}
+
+vrrp_instance VI_1 {
+    state BACKUP
+    interface enp1s0
+    virtual_router_id 52
+    priority 100
+    advert_int 1
+
+    unicast_src_ip 10.0.20.23
+    unicast_peer {
+        10.0.20.8
+    }
+
+    authentication {
+        auth_type PASS
+        auth_pass password
+    }
+
+    virtual_ipaddress {
+        10.0.20.31
+    }
+
+    track_script {
+        chk_nginx_health
+    }
+}
+----
++
+NOTE: Replace the interface name (`enp1s0`), the `unicast_src_ip` and `unicast_peer` addresses, the virtual IPs and `auth_pass` with your own values. Each VIP must use its own `virtual_router_id` (51 for the mirror registry, 52 for NGINX).
+
+. Allow VRRP traffic through the firewall on each node.
++
+[source,bash]
+----
+$ sudo firewall-cmd --add-rich-rule='rule protocol value="vrrp" accept' --permanent
+$ sudo firewall-cmd --reload
+----
+
+. Enable and start the `keepalived` service.
++
+[source,bash]
+----
+$ sudo systemctl enable --now keepalived
+----
+
+. Restart and verify that the `keepalived` service is running with the new changes.
++
+[source,bash]
+----
+$ sudo systemctl restart keepalived
+
+$ sudo systemctl status keepalived
+● keepalived.service - LVS and VRRP High Availability Monitor
+     Loaded: loaded (/usr/lib/systemd/system/keepalived.service; enabled; vendor preset: disabled)
+     Active: active (running) since Thu 2026-01-01 00:00:00 UTC; 5min ago
+   Main PID: 1000 (keepalived)
+      Tasks: 3 (limit: 4688)
+     Memory: 2.0M
+     CGroup: /system.slice/keepalived.service
+             ├─1000 /usr/sbin/keepalived -D
+             ├─1001 /usr/sbin/keepalived -D
+             └─1002 /usr/sbin/keepalived -D
+
+Jan 01 00:00:00 <HOSTNAME> Keepalived_vrrp[1002]: (VI_1) Entering BACKUP STATE
+Jan 01 00:00:00 <HOSTNAME> Keepalived_vrrp[1002]: (VI_1) singleton HTTP check succeeded
+Jan 01 00:00:00 <HOSTNAME> Keepalived_vrrp[1002]: (VI_1) VRRP_Script(chk_nginx_health) succeeded
+Jan 01 00:00:00 <HOSTNAME> Keepalived_vrrp[1002]: (VI_1) Entering MASTER STATE
+Jan 01 00:00:00 <HOSTNAME> Keepalived_vrrp[1002]: (VI_1) Setting vip (<VIRTUAL-IP>)
+Jan 01 00:00:00 <HOSTNAME> Keepalived_vrrp[1002]: Sending gratuitous ARP on <INTERFACE> for <VIRTUAL-IP>
+----
+
+. Verify that each VIP is assigned to its active node.
++
+[source,bash]
+----
+$ ip -br addr | grep <VIRTUAL-IP>
+----
