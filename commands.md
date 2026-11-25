@@ -1,4 +1,4 @@
-## OpenShift Commands
+## OpenShift
 Check all pending resources (for namespaces stuck in Terminating).
 https://access.redhat.com/solutions/4165791
 ```
@@ -13,58 +13,49 @@ $ sudo -i
 $ export KUBECONFIG=/etc/kubernetes/static-pod-resources/kube-apiserver-certs/secrets/node-kubeconfigs/localhost.kubeconfig
 ```
 
-If the cluster API is not accessible, use the localhost-recovery kubeconfig instead.
-```
-$ ssh core@<master-node>
-$ sudo -i
-
-$ export KUBECONFIG=/etc/kubernetes/static-pod-resources/kube-apiserver-certs/secrets/node-kubeconfigs/localhost-recovery.kubeconfig
-```
-
 Explain CR specs in YAML format.
 ```
 $ oc explain <resource> --recursive
 ```
 
-Define default StorageClass.
+Search the node filesystem from `/`, skipping the virtual filesystems.
 ```
-$ oc patch storageclass standard -p '{"metadata": {"annotations": {"storageclass.kubernetes.io/is-default-class": "true"}}}'
+$ grep -rnw --exclude-dir={"proc","sys","dev","run"} / -e "RHCOS_WEBSERVER_HOST" 2>/dev/null
 ```
 
-## PV/VG/LV
-### Create
+## Storage
+### Create a PV/VG/LV
 ```
-$ pvcreate /dev/vdb
-$ vgcreate vg_registry /dev/vdb
-$ lvcreate -l 100%VG -n lv_registry vg_registry
-$ mkfs.xfs /dev/vg_registry/lv_registry
-$ mkdir -p /opt/registry
-$ mount /dev/vg_registry/lv_registry /opt/registry
+$ sudo pvcreate /dev/vdb
+$ sudo vgcreate vg_registry /dev/vdb
+$ sudo lvcreate -l 100%VG -n lv_registry vg_registry
+$ sudo mkfs.xfs /dev/vg_registry/lv_registry
+$ sudo mkdir -p /opt/registry
+$ sudo mount /dev/vg_registry/lv_registry /opt/registry
 
 $ df -Th
 
-$ vi /etc/fstab
+$ sudo vi /etc/fstab
 /dev/mapper/vg_registry-lv_registry /opt/registry xfs defaults 0 0
 ```
 
-### Extend
+### Extend a PV/LV
 ```
-$ pvresize /dev/vdb
-$ lvextend -l +100%FREE -r /dev/vg_registry/lv_registry
+$ sudo pvresize /dev/vdb
+$ sudo lvextend -l +100%FREE -r /dev/vg_registry/lv_registry
 ```
 
-### Mirror Registry
+### Move the mirror registry storage to a new PV
 ```
-# Backup /var/lib/containers
-$ cp -a /var/lib/containers/ <BACKUP_LOCATION>
+# Back up /var/lib/containers
+$ sudo cp -a /var/lib/containers/ <BACKUP_LOCATION>
 
-# Stop Quay Pod
-$ systemctl stop quay-pod
-$ systemctl status quay-pod
+# Stop the Quay pod
+$ sudo systemctl stop quay-pod
+$ sudo systemctl status quay-pod
 ```
 ```
-# Create New PV
-
+# Create the new PV
 $ sudo pvcreate /dev/sdb
 $ sudo vgcreate prod /dev/sdb
 $ sudo lvcreate -l 100%FREE -n mirror-registry prod
@@ -72,110 +63,23 @@ $ sudo lvdisplay
 $ sudo mkfs.xfs /dev/prod/mirror-registry
 ```
 ```
-# Mount PV
-
+# Mount the new PV and restore the data
 $ sudo mount /dev/prod/mirror-registry /var/lib/containers/storage
-$ restorecon -R -v /var/lib/containers
-$ cp -a <BACKUP_LOCATION> /var/lib/containers/
-
-Configure fstab to permanently mount PV as well.
+$ sudo restorecon -R -v /var/lib/containers
+$ sudo cp -a <BACKUP_LOCATION> /var/lib/containers/
 ```
+Add the new mount to `/etc/fstab` so it persists across reboots.
 
-## S3 
+### /etc/fstab
 ```
-$ dnf install s3cmd -y
+$ sudo vi /etc/fstab
+/opt/rhel-9.3-x86_64-dvd.iso /mnt/rhel9          iso9660    loop,ro,auto     0 0
 
-$ s3cmd --configure
-$ s3cmd ls s3://<BUCKET-NAME>
-```
-
-## OpenSSL
-To check details of a certificate authority.
-```
-$ openssl x509 -in tls.crt -text -noout
+$ sudo systemctl daemon-reload
+$ sudo mount -a
 ```
 
-## RPM Packages
-Check if a package is installed.
-```
-$ rpm -qa | grep -i <packagename>
-```
-
-Download RPM file locally.
-```
-$ sudo yum download --resolve s3cmd --downloadonly --downloaddir=.
-```
-
-Install RPM file locally.
-```
-$ sudo yum -ivh <package-name.noarch.rpm>
-```
-
-Check which RPM provides a certain package.
-```
-$ yum whatprovides <name>
-```
-
-## rc configuration
-```
-$ vi ~/.bashrc
-
-export HISTCONTROL=ignoredups:erasedups
-export HISTSIZE=999999999
-export HISTFILESIZE=999999999
-shopt -s histappend
-alias l='ls -lah'
-alias vi='vim'
-
-$ alias mycluster="oc login -u ocpadmin https://api.ocp.labexample.com:6443"
-
-$ source ~/.bashrc # to refersh
-```
-```
-$ vi ~/.vimrc
-autocmd FileType yaml setlocal ai ts=2 sw=2
-```
-```
-# Enable Ctrl+S for reverse searching
-$ stty -ixon
-```
-## tmux configuration
-```
-$ vi ~/.tmux.conf
-
-set -g mouse on
-set -g mode-keys vi
-
-$ tmux
-$ tmux source ~/.tmux.conf
-```
-
-## Replace text in vim with another
-```
-:%s/old/new/g
-```
-
-## Add spacings to certificates
-```
-:set number
-
-:[starting line],[endingline]s/^/[no. of spaces]
-(e.g: :77,111s/^/[6 spaces])
-
-# Before
------BEGIN CERTIFICATE-----
-ABC123456ABC123456ABC123456ABC123456
-ABC123456ABC123456ABC123456ABC123456
------END CERTIFICATE-----
-
-## After
-      -----BEGIN CERTIFICATE-----
-      ABC123456ABC123456ABC123456ABC123456
-      ABC123456ABC123456ABC123456ABC123456
-      -----END CERTIFICATE-----
-```
-
-## Setup Bastion as NFS Server + ETCD backup
+### Setup Bastion as NFS Server + ETCD backup
 ```
 $ sudo dnf install -y nfs-utils
 
@@ -192,58 +96,94 @@ $ sudo firewall-cmd --permanent --add-service=nfs
 $ sudo firewall-cmd --reload
 ```
 
-## Converting Project Quay container to a service (for persistentcy upon reboot)
+### S3
 ```
-$ cd ~/.config/systemd/user
-$ podman generate systemd --name quay-registry --files --new
-$ mv container-quay-registry.service ~/.config/systemd/user/quay-registry.service
-$ systemctl --user daemon-reload
-$ sudo loginctl enable-linger admin
-$ systemctl --user enable --now quay-registry.service
-$ systemctl --user status quay-registry.service
+$ sudo dnf install s3cmd -y
+
+$ s3cmd --configure
+$ s3cmd ls s3://<BUCKET-NAME>
 ```
 
-## Make dnsmasq not fail upon reboot
+## Certificates
+Check the details of a certificate or certificate authority.
 ```
-$ sudo vim /etc/systemd/system/dnsmasq.service.d/override.conf
-
-[Unit]
-After=network-online.target
-Wants=network-online.target
-
-$ sudo systemctl daemon-reload
-$ sudo systemctl cat dnsmasq
+$ openssl x509 -in tls.crt -text -noout
 ```
 
-## Fix the ISO mounting on /etc/fstab
+Add spacing in front of a certificate in vim (for example, to indent it inside YAML).
 ```
-$ vi /etc/fstab
-/opt/rhel-9.3-x84_64-dvd.iso /mnt/rhel9          iso9660    loop,ro,auto     0 0
+:set number
 
-$ sudo systemctl daemon-reload
-$ sudo mount -a
-```
+:[starting line],[ending line]s/^/[no. of spaces]
+(e.g: :77,111s/^/      )
 
-## Autostart VMs upon infraKVM reboot
-```
-$ sudo virsh autostart <vm-name>
-```
+# Before
+-----BEGIN CERTIFICATE-----
+ABC123456ABC123456ABC123456ABC123456
+ABC123456ABC123456ABC123456ABC123456
+-----END CERTIFICATE-----
 
-## DNS lookup with dig
-Forward lookup.
-```
-$ dig +short example.com
-127.0.0.1
-```
-
-Reverse lookup.
-```
-$ dig +short -x 127.0.0.1
-example.com
+# After
+      -----BEGIN CERTIFICATE-----
+      ABC123456ABC123456ABC123456ABC123456
+      ABC123456ABC123456ABC123456ABC123456
+      -----END CERTIFICATE-----
 ```
 
-## Search the node filesystem
-Search from `/` and skip the virtual filesystems.
+## RPM Packages
+Check if a package is installed.
 ```
-$ grep -rnw --exclude-dir={"proc","sys","dev","run"} / -e "RHCOS_WEBSERVER_HOST" 2>/dev/null
+$ rpm -qa | grep -i <packagename>
+```
+
+Check which RPM provides a certain package or file.
+```
+$ dnf whatprovides <name>
+```
+
+Download an RPM and its dependencies locally.
+```
+$ sudo dnf download --resolve <package-name> --downloaddir=.
+```
+
+Install a local RPM file.
+```
+$ sudo rpm -ivh <package-name.noarch.rpm>
+```
+
+## Shell Setup
+### bashrc
+```
+$ vi ~/.bashrc
+
+export HISTCONTROL=ignoredups:erasedups
+export HISTSIZE=999999999
+export HISTFILESIZE=999999999
+shopt -s histappend
+alias l='ls -lah'
+alias vi='vim'
+alias mycluster="oc login -u ocpadmin https://api.ocp.labexample.com:6443"
+
+$ source ~/.bashrc # to refresh
+```
+
+Enable Ctrl+S for forward history search (after Ctrl+R).
+```
+$ stty -ixon
+```
+
+### tmux
+```
+$ vi ~/.tmux.conf
+
+set -g mouse on
+set -g mode-keys vi
+
+$ tmux
+$ tmux source ~/.tmux.conf
+```
+
+### vim: replace text
+```
+:%s/old/new/g
 ```
