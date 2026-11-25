@@ -545,8 +545,6 @@ data:
           resources:
             requests:
               storage: 10Gi
-      retention: 15d
-      retentionSize: 10GB
       tolerations:
       - key: "node-role.kubernetes.io/infra"
         operator: "Exists"
@@ -618,12 +616,12 @@ receivers:
   email_configs:
    - to: <SEND-ALERT-TO-EMAIL@example.com>
      headers:
-       subject: 'CRITICAL OCP Alerts'
+       subject: 'CRITICAL OCP Alerts for ${ocp_name} cluster'
 - name: Email
   email_configs:
    - to: <SEND-ALERT-TO-EMAIL@example.com>
      headers:
-       subject: 'OCP Alerts for {ocp_name} cluster'
+       subject: 'OCP Alerts for ${ocp_name} cluster'
 route:
   group_by:
   - namespace
@@ -981,11 +979,14 @@ metadata:
 spec:
   title: "Custom TailoredProfile that excludes SCCs from ocp4-cis"
   extends: ocp4-cis
-  description: "Excluding specific SCCs from OCP-CIS rules for storage and internal services"
+  description: "Excluding specific SCCs from OCP-CIS rules for storage and internal services, and exempting platform namespaces from the network policy rule"
   setValues:
   - name: ocp4-var-sccs-with-allowed-capabilities-regex
     rationale: "To exclude extra SCC's from OCP-CIS rule"
     value: ^noobaa$|^rook-ceph-csi$|^privileged|^hostnetwork-v2|^nonroot-v2|^restricted-v2$|^noobaa-endpoint$|^rook-ceph$
+  - name: ocp4-var-network-policies-namespaces-exempt-regex
+    rationale: "Platform namespaces that do not use the openshift- or kube- prefix do not need a NetworkPolicy. The openshift and kube prefixes stay in the regex."
+    value: "^openshift.*|^kube.*|^default\$|^open-cluster-management.*|^multicluster-engine\$|^metallb-system\$|^stackrox\$|^quay-enterprise\$|^ldap-sync\$|^rhacs-operator\$|^hypershift\$|^clusters.*|^local-cluster\$|^openshift-adp\$"
 EOF
 
     cat <<EOF > "${base_config_path}"/compliance/allowed-registries-patch.yaml
@@ -1100,33 +1101,33 @@ listen api-server-6443
     bind *:6443
     mode tcp
     balance source
-    server bootstrap bootstrap.{ocp_name}.{ocp_domain}:6443 check inter 1s
-    server master1 master1.{ocp_name}.{ocp_domain}:6443 check inter 1s
-    server master2 master2.{ocp_name}.{ocp_domain}:6443 check inter 1s
-    server master3 master3.{ocp_name}.{ocp_domain}:6443 check inter 1s
+    server bootstrap bootstrap.${ocp_name}.{ocp_domain}:6443 check inter 1s
+    server master1 master1.${ocp_name}.{ocp_domain}:6443 check inter 1s
+    server master2 master2.${ocp_name}.{ocp_domain}:6443 check inter 1s
+    server master3 master3.${ocp_name}.{ocp_domain}:6443 check inter 1s
 
 listen machine-config-server-22623
     bind *:22623
     mode tcp
     balance source
-    server bootstrap bootstrap.{ocp_name}.{ocp_domain}:22623 check inter 1s
-    server master1 master1.{ocp_name}.{ocp_domain}:22623 check inter 1s
-    server master2 master2.{ocp_name}.{ocp_domain}:22623 check inter 1s
-    server master3 master3.{ocp_name}.{ocp_domain}:22623 check inter 1s
+    server bootstrap bootstrap.${ocp_name}.{ocp_domain}:22623 check inter 1s
+    server master1 master1.${ocp_name}.{ocp_domain}:22623 check inter 1s
+    server master2 master2.${ocp_name}.{ocp_domain}:22623 check inter 1s
+    server master3 master3.${ocp_name}.{ocp_domain}:22623 check inter 1s
 
 listen ingress-router-443
     bind *:443
     mode tcp
     balance source
-    server worker1 worker1.{ocp_name}.{ocp_domain}:443 check inter 1s
-    server worker2 worker2.{ocp_name}.{ocp_domain}:443 check inter 1s
+    server worker1 worker1.${ocp_name}.{ocp_domain}:443 check inter 1s
+    server worker2 worker2.${ocp_name}.{ocp_domain}:443 check inter 1s
 
 listen ingress-router-80
     bind *:80
     mode tcp
     balance source
-    server worker1 worker1.{ocp_name}.{ocp_domain}:80 check inter 1s
-    server worker2 worker2.{ocp_name}.{ocp_domain}:80 check inter 1s
+    server worker1 worker1.${ocp_name}.{ocp_domain}:80 check inter 1s
+    server worker2 worker2.${ocp_name}.{ocp_domain}:80 check inter 1s
 EOF
 
     echo "=== Generating Keepalived configs ==="
@@ -1213,7 +1214,7 @@ controlPlane:
   name: master
   replicas: 3
 metadata:
-  name: {ocp_name}
+  name: ${ocp_name}
 networking:
   clusterNetwork:
   - cidr: 10.128.0.0/16
@@ -1246,12 +1247,12 @@ EOF
 apiVersion: v1alpha1
 kind: AgentConfig
 metadata:
-  name: {ocp_name}
+  name: ${ocp_name}
 rendezvousIP: 10.0.20.x
 additionalNTPSources:
   - 10.0.20.x
 hosts:
-  - hostname: node1.{ocp_name}.{ocp_domain}
+  - hostname: node1.${ocp_name}.{ocp_domain}
     role: master
     rootDeviceHints:
       wwn: "0x60...."
@@ -1306,7 +1307,7 @@ hosts:
             next-hop-address: 10.0.20.x
             next-hop-interface: bond0
             table-id: 254
-  - hostname: node2.{ocp_name}.{ocp_domain}
+  - hostname: node2.${ocp_name}.{ocp_domain}
     role: master
     rootDeviceHints:
       wwn: "0x60...."
@@ -1361,7 +1362,7 @@ hosts:
             next-hop-address: 10.0.20.x
             next-hop-interface: bond0
             table-id: 254
-  - hostname: node3.{ocp_name}.{ocp_domain}
+  - hostname: node3.${ocp_name}.{ocp_domain}
     role: master
     rootDeviceHints:
       wwn: "0x60...."
