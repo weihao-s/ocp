@@ -127,13 +127,13 @@ shopt -s histappend
 alias l='ls -lah'
 alias vi='vim'
 
-$ alias mycluster= "oc login -u ocpadmin https://api.ocp.labexample.com:6443"
+$ alias mycluster="oc login -u ocpadmin https://api.ocp.labexample.com:6443"
 
 $ source ~/.bashrc # to refersh
 ```
 ```
 $ vi ~/.vimrc
-autocmd FileType yaml setlocai ai ts=2 sw=2
+autocmd FileType yaml setlocal ai ts=2 sw=2
 ```
 ```
 # Enable Ctrl+S for reverse searching

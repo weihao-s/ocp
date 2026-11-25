@@ -113,11 +113,12 @@ spec:
                   MASTER_NODE=\$(oc get no -l node-role.kubernetes.io/master= --no-headers -o name | head -n 1)
                   echo "Starting backup on \$MASTER_NODE"
                   oc debug \$MASTER_NODE --to-namespace=ocp-etcd-backup -- bash -c \\
-                  "chroot /host rm -rf /root/backup && \\
-                  chroot /host mkdir -p /root/backup && \\
-                  chroot /host mount -t nfs <nfs-server-IP>:<shared-path> /root/backup && \\
-                  chroot /host /usr/local/bin/cluster-backup.sh /root/backup && \\
-                  chroot /host find /root/backup/ -type f -mmin +1 -delete"
+                  "chroot /host mkdir -p /root/backup && \\
+                  (chroot /host mountpoint -q /root/backup || chroot /host mount -t nfs <nfs-server-IP>:<shared-path> /root/backup) && \\
+                  chroot /host mkdir -p /root/backup/etcd && \\
+                  chroot /host /usr/local/bin/cluster-backup.sh /root/backup/etcd && \\
+                  chroot /host find /root/backup/etcd/ -type f -mtime +7 -delete && \\
+                  chroot /host umount /root/backup"
 EOF
 
     # OAuth folder configurations
@@ -168,6 +169,12 @@ metadata:
   name: cluster
 spec:
   identityProviders:
+  - htpasswd:
+      fileData:
+        name: htpasswd
+    mappingMethod: claim
+    name: htpasswd
+    type: HTPasswd
   - ldap:
       attributes:
         email:
@@ -241,7 +248,7 @@ data:
   sync.yaml: |                                        
     kind: LDAPSyncConfig
     apiVersion: v1
-    url: ldaps://10.0.0.0:389                  
+    url: ldaps://ldaps.example.com:636
     insecure: false
     bindDN: cn=admin,dc=example,dc=com         
     bindPassword:
@@ -336,7 +343,7 @@ metadata:
 stringData:
   access_key_id: <ACCESS_KEY_ID>
   access_key_secret: <ACCESS_KEY_SECRET>
-  bucketnames: loki-s3-<BUCKET_ID>
+  bucketnames: <BUCKET_NAME>
   endpoint: https://rook-ceph-rgw-ocs-storagecluster-cephobjectstore.openshift-storage.svc:443
 EOF
 
@@ -520,7 +527,7 @@ data:
             requests:
               storage: 500Gi
       retention: 15d
-      retentionSize: 500GB
+      retentionSize: 450GB
       tolerations:
       - key: "node-role.kubernetes.io/infra"
         operator: "Exists"
@@ -556,7 +563,7 @@ data:
         effect: "NoSchedule"
       nodeSelector:
         node-role.kubernetes.io/infra: ""
-    k8sPrometheusAdapter:
+    metricsServer:
       tolerations:
       - key: "node-role.kubernetes.io/infra"
         operator: "Exists"
@@ -604,6 +611,10 @@ receivers:
 - name: Default
 - name: Watchdog
 - name: Critical
+  email_configs:
+   - to: <SEND-ALERT-TO-EMAIL@example.com>
+     headers:
+       subject: 'CRITICAL OCP Alerts'
 - name: Email
   email_configs:
    - to: <SEND-ALERT-TO-EMAIL@example.com>
@@ -638,6 +649,7 @@ metadata:
   namespace: openshift-compliance
 showNotApplicable: false
 rawResultStorage:
+  storageClassName: ocs-storagecluster-cephfs
   nodeSelector:
     node-role.kubernetes.io/worker: ''
   pvAccessModes:
@@ -726,7 +738,7 @@ spec:
             - name: worker-scan-volume
               mountPath: /worker-scan-results
           terminationMessagePolicy: File
-          image: registry.access.redhat.com/ubi8/ubi:latest
+          image: registry.redhat.io/ubi8/ubi:latest
           args:
             - '2000'
       restartPolicy: Always
@@ -961,6 +973,7 @@ apiVersion: compliance.openshift.io/v1alpha1
 kind: TailoredProfile
 metadata:
   name: ocp4-cis-excluding-scc
+  namespace: openshift-compliance
 spec:
   title: "Custom TailoredProfile that excludes SCCs from ocp4-cis"
   extends: ocp4-cis
@@ -979,7 +992,6 @@ spec:
     - registry.connect.redhat.com
     - registry.redhat.io
     - registry.k8s.io
-    - registry.example.com
     - image-registry.openshift-image-registry.svc:5000
     - {ocp_mirror_registry_server}:8443
 EOF
@@ -1203,7 +1215,7 @@ networking:
   - cidr: 10.128.0.0/16
     hostPrefix: 23
   machineNetwork:
-  - cidr: 10.0.20.0/22
+  - cidr: 10.0.20.0/24
   networkType: OVNKubernetes
   serviceNetwork:
   - 172.30.0.0/16
@@ -1241,9 +1253,9 @@ hosts:
       wwn: "0x60...."
     interfaces:
       - name: ens1f0np0
-        macAddress: "xx:xx:xx:xx:xx"
+        macAddress: "xx:xx:xx:xx:xx:xx"
       - name: ens1f1np1
-        macAddress: "xx:xx:xx:xx:xx"
+        macAddress: "xx:xx:xx:xx:xx:xx"
     networkConfig:
       interfaces:
         - name: ens1f0np0
@@ -1274,7 +1286,7 @@ hosts:
           ipv4:
             enabled: true
             address:
-              - ip: 10.0.0.x
+              - ip: 10.0.20.x
                 prefix-length: 24
             dhcp: false
           ipv6:
@@ -1283,11 +1295,11 @@ hosts:
       dns-resolver:
         config:
           server:
-            - 10.0.0.x
+            - 10.0.20.x
       routes:
         config:
           - destination: 0.0.0.0/0
-            next-hop-address: 10.0.0.x
+            next-hop-address: 10.0.20.x
             next-hop-interface: bond0
             table-id: 254
   - hostname: node2.{ocp_name}.{ocp_domain}
@@ -1296,9 +1308,9 @@ hosts:
       wwn: "0x60...."
     interfaces:
       - name: ens1f0np0
-        macAddress: "xx:xx:xx:xx:xx"
+        macAddress: "xx:xx:xx:xx:xx:xx"
       - name: ens1f1np1
-        macAddress: "xx:xx:xx:xx:xx"
+        macAddress: "xx:xx:xx:xx:xx:xx"
     networkConfig:
       interfaces:
         - name: ens1f0np0
@@ -1329,7 +1341,7 @@ hosts:
           ipv4:
             enabled: true
             address:
-              - ip: 10.0.0.x
+              - ip: 10.0.20.x
                 prefix-length: 24
             dhcp: false
           ipv6:
@@ -1338,11 +1350,11 @@ hosts:
       dns-resolver:
         config:
           server:
-            - 10.0.0.x
+            - 10.0.20.x
       routes:
         config:
           - destination: 0.0.0.0/0
-            next-hop-address: 10.0.0.x
+            next-hop-address: 10.0.20.x
             next-hop-interface: bond0
             table-id: 254
   - hostname: node3.{ocp_name}.{ocp_domain}
@@ -1351,9 +1363,9 @@ hosts:
       wwn: "0x60...."
     interfaces:
       - name: ens1f0np0
-        macAddress: "xx:xx:xx:xx:xx"
+        macAddress: "xx:xx:xx:xx:xx:xx"
       - name: ens1f1np1
-        macAddress: "xx:xx:xx:xx:xx"
+        macAddress: "xx:xx:xx:xx:xx:xx"
     networkConfig:
       interfaces:
         - name: ens1f0np0
@@ -1384,7 +1396,7 @@ hosts:
           ipv4:
             enabled: true
             address:
-              - ip: 10.0.0.x
+              - ip: 10.0.20.x
                 prefix-length: 24
             dhcp: false
           ipv6:
@@ -1393,11 +1405,11 @@ hosts:
       dns-resolver:
         config:
           server:
-            - 10.0.0.x
+            - 10.0.20.x
       routes:
         config:
           - destination: 0.0.0.0/0
-            next-hop-address: 10.0.0.x
+            next-hop-address: 10.0.20.x
             next-hop-interface: bond0
             table-id: 254
 EOF
@@ -1471,17 +1483,19 @@ EOF
 
     echo "=== Generating imageset-config.yaml Configuration ==="
     cat <<EOF > ~/"${deploy_dir}"/imageset-config.yaml
-apiVersion: mirror.openshift.io/v1alpha2
+apiVersion: mirror.openshift.io/v2alpha1
 kind: ImageSetConfiguration
 mirror:
   platform:
     architectures:
       - amd64
     channels:
-      - name: stable-4.21
+      - name: stable-${VERSION%.*}
         type: ocp
+        minVersion: ${VERSION}
+        maxVersion: ${VERSION}
   operators:
-    - catalog: registry.redhat.io/redhat/redhat-operator-index:v4.21
+    - catalog: registry.redhat.io/redhat/redhat-operator-index:v${VERSION%.*}
       packages:
         - name: kubevirt-hyperconverged
           channels:
@@ -1509,10 +1523,10 @@ mirror:
             - name: stable
         - name: cluster-logging
           channels:
-            - name: stable-6.5
+            - name: stable-6.6
         - name: loki-operator
           channels:
-            - name: stable-6.5
+            - name: stable-6.6
         - name: compliance-operator
           channels:
             - name: stable
@@ -1524,59 +1538,76 @@ mirror:
             - name: stable
         - name: ocs-operator
           channels:
-            - name: stable-4.21
+            - name: stable-${VERSION%.*}
         - name: odf-operator
           channels:
-            - name: stable-4.21
+            - name: stable-${VERSION%.*}
         - name: mcg-operator
           channels:
-            - name: stable-4.21
+            - name: stable-${VERSION%.*}
         - name: odf-csi-addons-operator
           channels:
-            - name: stable-4.21
+            - name: stable-${VERSION%.*}
         - name: ocs-client-operator
           channels:
-            - name: stable-4.21
+            - name: stable-${VERSION%.*}
         - name: odf-prometheus-operator
           channels:
-            - name: stable-4.21
+            - name: stable-${VERSION%.*}
         - name: recipe
           channels:
-            - name: stable-4.21
+            - name: stable-${VERSION%.*}
         - name: rook-ceph-operator
           channels:
-            - name: stable-4.21
+            - name: stable-${VERSION%.*}
         - name: cephcsi-operator
           channels:
-            - name: stable-4.21
+            - name: stable-${VERSION%.*}
         - name: odf-dependencies
           channels:
-            - name: stable-4.21
+            - name: stable-${VERSION%.*}
         - name: odf-external-snapshotter-operator
           channels:
-            - name: stable-4.21
+            - name: stable-${VERSION%.*}
         - name: local-storage-operator
           channels:
             - name: stable
+        - name: lvms-operator
+          channels:
+            - name: stable-${VERSION%.*}
+        - name: advanced-cluster-management
+          channels:
+            - name: release-2.16
+        - name: multicluster-engine
+        - name: rhacs-operator
+          channels:
+            - name: stable
+        - name: openshift-gitops-operator
+          channels:
+            - name: latest
+        - name: quay-operator
+          channels:
+            - name: stable-3.17
         - name: odf-multicluster-orchestrator
           channels:
-            - name: stable-4.21
+            - name: stable-${VERSION%.*}
         - name: odr-cluster-operator
           channels:
-            - name: stable-4.21
+            - name: stable-${VERSION%.*}
         - name: odr-hub-operator
           channels:
-            - name: stable-4.21
+            - name: stable-${VERSION%.*}
   additionalImages:
     - name: registry.redhat.io/ubi8/ubi:latest
     - name: registry.redhat.io/compliance/openshift-compliance-must-gather-rhel8:latest
-    - name: registry.redhat.io/lvms4/lvms-must-gather-rhel9:v4.19.2-1774606425
-    - name: registry.redhat.io/odf4/odf-must-gather-rhel9:v4.17.24-1778044007
-    - name: registry.redhat.io/container-native-virtualization/cnv-must-gather-rhel9:v4.20-1777458980
+    - name: registry.redhat.io/lvms4/lvms-must-gather-rhel9:v${VERSION%.*}
+    - name: registry.redhat.io/odf4/odf-must-gather-rhel9:v${VERSION%.*}
+    - name: registry.redhat.io/container-native-virtualization/cnv-must-gather-rhel9:v${VERSION%.*}
     - name: registry.redhat.io/openshift4/ose-cli:latest
     - name: registry.redhat.io/rhel8/support-tools:latest
     - name: registry.redhat.io/compliance/oc-compliance-rhel8:stable
-    - name: quay.io/peterducai/openshift-etcd-suite:latest
+    # etcd performance test tool: replace with an image approved and mirrored for this environment
+    - name: <approved-registry>/openshift-etcd-suite:<tag>
     - name: quay.io/openshifttest/hello-openshift:1.2.0
 EOF
 
