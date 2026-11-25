@@ -378,6 +378,11 @@ $ dig +short console-openshift-console.apps.my-hcp-cluster.{ocp_domain}
 $ oc create namespace clusters
 $ oc create namespace my-hcp-cluster
 
+# Disable remote health reporting (Telemetry and the Insights Operator) on the hosted cluster:
+# remove the cloud.openshift.com entry from the pull secret before creating the secrets.
+$ jq -c 'del(.auths."cloud.openshift.com")' /path/to/pull-secret.json > /path/to/pull-secret-no-insights.json
+$ mv /path/to/pull-secret-no-insights.json /path/to/pull-secret.json
+
 $ oc create secret generic pull-secret --type=kubernetes.io/dockerconfigjson \
   --from-file=.dockerconfigjson=/path/to/pull-secret.json -n my-hcp-cluster
 $ oc create secret generic pull-secret --type=kubernetes.io/dockerconfigjson \

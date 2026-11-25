@@ -47,6 +47,35 @@ $ oc --kubeconfig=$HOME/my-hcp-cluster-kubeconfig adm policy add-cluster-role-to
 clusterrole.rbac.authorization.k8s.io/cluster-admin added: "admin"
 ----
 
+=== Disabling Remote Health Reporting (Insights Operator)
+In a disconnected environment the Insights Operator cannot upload reports, and it reports as degraded. Removing the `cloud.openshift.com` entry from the pull secret disables remote health reporting: both Telemetry and the Insights Operator. The hosted cluster takes its global pull secret from the `pull-secret` secret referenced by the `HostedCluster`, which was created without that entry in the Hosted Control Planes section.
+
+. Verify that the hosted cluster pull secret has no `cloud.openshift.com` entry.
++
+[source,bash]
+----
+$ oc --kubeconfig=$HOME/my-hcp-cluster-kubeconfig get secret pull-secret -n openshift-config \
+  -o jsonpath='{.data.\.dockerconfigjson}' | base64 -d | jq '.auths | keys'
+----
+
+. If the entry is still present, remove it from the `pull-secret` secret in the `clusters` namespace on the management cluster. Do not edit the pull secret on the hosted cluster itself, because HyperShift reconciles it from the `HostedCluster` pull secret.
++
+[source,bash]
+----
+$ oc extract secret/pull-secret -n clusters --to=. --confirm
+$ jq -c 'del(.auths."cloud.openshift.com")' .dockerconfigjson > dockerconfigjson-no-insights
+$ oc set data secret/pull-secret -n clusters --from-file=.dockerconfigjson=dockerconfigjson-no-insights
+----
++
+NOTE: It can take several minutes for the change to reach the hosted cluster.
+
+. Verify the Insights Operator status on the hosted cluster. With remote health reporting disabled, the operator reports that it is disabled instead of degraded.
++
+[source,bash]
+----
+$ oc --kubeconfig=$HOME/my-hcp-cluster-kubeconfig get clusteroperator insights
+----
+
 === Compliance Operator for the Hosted Cluster
 Install the Compliance Operator on the hosted cluster and scan it with `ocp4-cis-node` plus a `TailoredProfile` that extends `ocp4-cis`. The hosted cluster has no master nodes. The control plane runs on the hosting cluster, so the platform profile disables those control-plane rules. Create a `ScanSetting` for this scan. Do not reuse the operator `default` `ScanSetting`: its result pod tolerates `node-role.kubernetes.io/infra=reserved`, and these infra nodes are tainted `node-role.kubernetes.io/infra` with an empty value.
 
