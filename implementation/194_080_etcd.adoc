@@ -5,6 +5,41 @@ etcd is a consistent, distributed key-value store that stores small amounts of d
 === etcd Backup
 You can automatically create automated recurring backups of etcd on a periodic basis by following the steps below.
 
+==== Setting up the Bastion as an NFS Server
+The etcd backup `CronJob` below writes to an NFS share. If no other NFS server is available, set up the bastion as one. The cluster nodes mount the share as `root`, so the export uses `no_root_squash`.
+
+. Install the NFS utilities and create the export directory.
++
+[source,bash]
+----
+$ sudo dnf install -y nfs-utils
+
+$ sudo mkdir -p /var/etcd-backup
+----
+
+. Export the directory to the cluster machine network.
++
+[source,bash,subs="attributes+"]
+----
+$ sudo vim /etc/exports
+/var/etcd-backup {ocp_machine_network}(rw,sync,no_root_squash)
+----
+
+. Enable the NFS server, allow NFS through the firewall, and publish the export.
++
+[source,bash]
+----
+$ sudo systemctl enable --now nfs-server
+$ sudo firewall-cmd --permanent --add-service=nfs
+$ sudo firewall-cmd --reload
+
+$ sudo exportfs -arv
+$ sudo exportfs -s
+----
++
+In the `CronJob` below, use the bastion IP as `<nfs-server-IP>` and `/var/etcd-backup` as `<shared-path>`.
+
+==== Creating the etcd Backup CronJob
 . Create the `ocp-etcd-backup` namespace, with the `ocp-etcd-backup-sa` ServiceAccount and appropriate permissions.
 +
 [source,bash]
