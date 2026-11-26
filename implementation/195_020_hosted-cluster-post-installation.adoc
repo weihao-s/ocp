@@ -47,6 +47,268 @@ $ oc --kubeconfig=$HOME/my-hcp-cluster-kubeconfig adm policy add-cluster-role-to
 clusterrole.rbac.authorization.k8s.io/cluster-admin added: "admin"
 ----
 
+=== Configuring Custom Certificates for the Hosted Cluster
+On a hosted cluster, most certificate settings live on the `HostedCluster` on the management cluster, not inside the hosted cluster. This is different from a standalone cluster:
+
+* There is no separate OAuth certificate field. The OAuth server reads the same `spec.configuration.apiServer.servingCerts.namedCertificates` list as the Kubernetes API server, and picks the entry whose `names` match its hostname. `ingress.config` `componentRoutes` does not apply to OAuth, because the OAuth server runs in `clusters-my-hcp-cluster` on the management cluster.
+* Secrets and ConfigMaps referenced by the `HostedCluster` must be in the `clusters` namespace. Secrets created in `clusters-my-hcp-cluster` are ignored.
+* `apiserver/cluster` and `proxy/cluster` inside the hosted cluster are reconciled from the `HostedCluster`. Do not edit them on the hosted cluster.
+
+[cols="2,3,2",options="header"]
+|===
+|Certificate |Configured on |Secret / ConfigMap namespace
+
+|Trust bundle (organisation root CA, intermediate CA)
+|`HostedCluster` `spec.additionalTrustBundle` and `spec.configuration.proxy.trustedCA`
+|`clusters` (management cluster)
+
+|OAuth server
+|`HostedCluster` `spec.configuration.apiServer.servingCerts.namedCertificates`
+|`clusters` (management cluster)
+
+|Kubernetes API server
+|`HostedCluster` `spec.kubeAPIServerDNSName` and `spec.configuration.apiServer.servingCerts.namedCertificates`
+|`clusters` (management cluster)
+
+|Default ingress certificate (`*.apps` routes)
+|`IngressController` `default` in `openshift-ingress-operator` on the hosted cluster
+|`openshift-ingress` (hosted cluster)
+|===
+
+Each certificate's `subjectAltName` must list the exact hostname it serves. `tls.crt` must contain the full chain: the server certificate first, followed by any intermediate CAs.
+
+==== Updating the Trust Bundle
+. Add the organisation root CA and intermediate CA to `user-ca-bundle` in the `clusters` namespace. Keep the mirror registry CA in the bundle.
++
+[source,bash]
+----
+$ oc get configmap user-ca-bundle -n clusters \
+  --template='{{index .data "ca-bundle.crt"}}' > ca-bundle.crt
+$ cat /path/to/root-ca.crt /path/to/intermediate-ca.crt >> ca-bundle.crt
+$ oc create configmap user-ca-bundle --from-file=ca-bundle.crt=ca-bundle.crt -n clusters \
+  --dry-run=client -o yaml | oc replace -f -
+----
++
+WARNING: `additionalTrustBundle` is part of every NodePool payload. Changing the bundle rolls out all NodePools in the hosted cluster. Plan this change for a maintenance window.
+
+. Reference the same ConfigMap from `spec.configuration.proxy.trustedCA`. This adds the CAs to the cluster-wide trust bundle on the hosted cluster, which the console needs to reach the OAuth server. `spec.additionalTrustBundle` already points to `user-ca-bundle` from installation.
++
+[source,bash]
+----
+$ oc patch hostedcluster my-hcp-cluster -n clusters --type=merge \
+  -p '{"spec":{"configuration":{"proxy":{"trustedCA":{"name":"user-ca-bundle"}}}}}'
+----
+
+. Verify the `ValidProxyConfiguration` condition on the management cluster, and the trust bundle on the hosted cluster.
++
+[source,bash]
+----
+$ oc get hostedcluster my-hcp-cluster -n clusters \
+  -o jsonpath='{.status.conditions[?(@.type=="ValidProxyConfiguration")].message}{"\n"}'
+
+$ oc --kubeconfig=$HOME/my-hcp-cluster-kubeconfig get proxy cluster -o jsonpath='{.spec.trustedCA.name}{"\n"}'
+$ oc --kubeconfig=$HOME/my-hcp-cluster-kubeconfig get configmap trusted-ca-bundle -n openshift-config-managed \
+  -o jsonpath='{.data.ca-bundle\.crt}' | grep -c 'BEGIN CERTIFICATE'
+----
+
+==== Configuring the OAuth Server Certificate
+. On the management cluster, get the OAuth route host. The certificate `subjectAltName` must contain this exact host.
++
+[source,bash]
+----
+$ OAUTH_HOST=$(oc get route oauth -n clusters-my-hcp-cluster -o jsonpath='{.spec.host}')
+$ echo $OAUTH_HOST
+----
+
+. Create the certificate `Secret` in the `clusters` namespace.
++
+[source,bash]
+----
+$ oc create secret tls my-hcp-cluster-oauth-cert --cert=oauth-fullchain.crt --key=oauth.key -n clusters
+----
+
+. Add the certificate to `namedCertificates` on the `HostedCluster`. A merge patch replaces the whole `namedCertificates` list, so include any existing entries (for example the API server certificate) in the same list.
++
+[source,yaml]
+----
+$ oc edit hostedcluster my-hcp-cluster -n clusters
+
+spec:
+  configuration:
+    apiServer:
+      servingCerts:
+        namedCertificates:
+        - names:
+          - <OAUTH_HOST>
+          servingCertificate:
+            name: my-hcp-cluster-oauth-cert
+----
+
+. Wait for the OAuth pods in `clusters-my-hcp-cluster` to roll out, then verify the certificate that the OAuth route presents.
++
+[source,bash]
+----
+$ oc get pods -n clusters-my-hcp-cluster | grep oauth
+$ echo | openssl s_client -connect ${OAUTH_HOST}:443 -servername ${OAUTH_HOST} 2>/dev/null \
+  | openssl x509 -noout -subject -issuer -ext subjectAltName
+----
+
+==== Configuring the Kubernetes API Server Certificate
+The `HostedCluster` automatically includes the external API address in the default API server certificate. If the same hostname is also in a custom certificate, the configuration is rejected. A custom API server certificate therefore needs its own hostname, set in `spec.kubeAPIServerDNSName`. The only exception is AWS with `Private` or `PublicAndPrivate` endpoint access.
+
+. Check which names the default API server certificate already covers. Do not reuse any of these names in the custom certificate.
++
+[source,bash,subs="attributes+"]
+----
+$ echo | openssl s_client -connect api.my-hcp-cluster.{ocp_domain}:6443 -servername api.my-hcp-cluster.{ocp_domain} 2>/dev/null \
+  | openssl x509 -noout -ext subjectAltName
+----
+
+. Create a DNS record for the custom API name that points to the same API load balancer IP (`<HOSTED_API_LB_IP>`).
++
+[source,bash,subs="attributes+"]
+----
+$ dig +short api-custom.my-hcp-cluster.{ocp_domain}
+----
+
+. Create the certificate `Secret` in the `clusters` namespace.
++
+[source,bash]
+----
+$ oc create secret tls my-hcp-cluster-kas-cert --cert=api-fullchain.crt --key=api.key -n clusters
+----
+
+. Set `kubeAPIServerDNSName` and add the certificate to `namedCertificates`. Keep the OAuth entry in the same list.
++
+[source,yaml,subs="attributes+"]
+----
+$ oc edit hostedcluster my-hcp-cluster -n clusters
+
+spec:
+  kubeAPIServerDNSName: api-custom.my-hcp-cluster.{ocp_domain}
+  configuration:
+    apiServer:
+      servingCerts:
+        namedCertificates:
+        - names:
+          - api-custom.my-hcp-cluster.{ocp_domain}
+          servingCertificate:
+            name: my-hcp-cluster-kas-cert
+        - names:
+          - <OAUTH_HOST>
+          servingCertificate:
+            name: my-hcp-cluster-oauth-cert
+----
+
+. HyperShift generates a new kubeconfig that points to the custom name. Extract it.
++
+[source,bash]
+----
+$ oc extract secret/my-hcp-cluster-custom-admin-kubeconfig -n clusters --to=- > ~/my-hcp-cluster-custom-kubeconfig
+----
+
+. If the change is rejected, read the `HostedCluster` conditions.
++
+[source,bash]
+----
+$ oc get hostedcluster my-hcp-cluster -n clusters \
+  -o jsonpath='{range .status.conditions[*]}{.type}={.status} {.message}{"\n"}{end}'
+----
+
+==== Replacing the Default Ingress Certificate
+The routers run on the hosted cluster, so this certificate is configured on the hosted cluster. HyperShift sets `defaultCertificate` to `default-ingress-cert` (signed by the hosted cluster root CA) only when it first creates the default `IngressController`. After that it leaves the `IngressController` alone, so a day-2 change to `defaultCertificate` is not reverted.
+
+The certificate can be a wildcard (`*.apps.my-hcp-cluster.{ocp_domain}`) or a SAN certificate that lists each route host. With a SAN certificate, routes whose host is not in the `subjectAltName` still receive this certificate and fail with a hostname mismatch (`x509: certificate is valid for ..., not ...`). They do not fall back to the previous default certificate. Give those routes their own certificate on the route (`spec.tls.certificate` and `spec.tls.key`).
+
+. List the routes on the hosted cluster whose host is not in the certificate `subjectAltName`.
++
+[source,bash]
+----
+$ SAN=$(openssl x509 -in apps-fullchain.crt -noout -ext subjectAltName | tr ',' '\n' | sed 's/ *DNS://')
+$ oc --kubeconfig=$HOME/my-hcp-cluster-kubeconfig get routes -A \
+  -o jsonpath='{range .items[*]}{.metadata.namespace}{"/"}{.metadata.name}{" "}{.spec.host}{"\n"}{end}' \
+  | while read r h; do echo "$SAN" | grep -qx "$h" || echo "NOT-IN-SAN  $r  $h"; done
+----
+
+. Create the certificate `Secret` in `openshift-ingress` on the hosted cluster.
++
+[source,bash]
+----
+$ oc --kubeconfig=$HOME/my-hcp-cluster-kubeconfig create secret tls custom-certs-default \
+  --cert=apps-fullchain.crt --key=apps.key -n openshift-ingress
+----
+
+. Point the default `IngressController` at the new secret.
++
+[source,bash]
+----
+$ oc --kubeconfig=$HOME/my-hcp-cluster-kubeconfig patch ingresscontroller default -n openshift-ingress-operator \
+  --type=merge -p '{"spec":{"defaultCertificate":{"name":"custom-certs-default"}}}'
+----
+
+. Wait for the router pods to roll out, then verify the console route and the `ingress`, `authentication` and `console` Cluster Operators.
++
+[source,bash,subs="attributes+"]
+----
+$ oc --kubeconfig=$HOME/my-hcp-cluster-kubeconfig get pods -n openshift-ingress -w
+$ echo | openssl s_client -connect console-openshift-console.apps.my-hcp-cluster.{ocp_domain}:443 \
+  -servername console-openshift-console.apps.my-hcp-cluster.{ocp_domain} 2>/dev/null \
+  | openssl x509 -noout -subject -issuer -ext subjectAltName
+$ oc --kubeconfig=$HOME/my-hcp-cluster-kubeconfig get co ingress authentication console
+----
+
+==== Trusting the Certificates on the Bastion
+Trust the root CA on the client, not the individual server certificates. The servers send the intermediate CA in their chain. Add the intermediate CA to the trust store only if a server cannot be fixed to send the full chain. A self-signed certificate is its own root, so trust that certificate itself.
+
+. Add the CA to the RHEL trust store. The directory is `anchors`.
++
+[source,bash]
+----
+$ sudo cp /path/to/root-ca.crt /etc/pki/ca-trust/source/anchors/
+$ sudo update-ca-trust extract
+----
+
+. Verify that each endpoint sends its chain and is trusted. `Verify return code: 0 (ok)` means the chain and the trust store are fine. If only `0 s:` is listed, the server is not sending the intermediate CA. Put the full chain in its secret.
++
+[source,bash,subs="attributes+"]
+----
+$ for h in api-custom.my-hcp-cluster.{ocp_domain}:6443 ${OAUTH_HOST}:443 console-openshift-console.apps.my-hcp-cluster.{ocp_domain}:443; do
+    echo "== $h"
+    echo | openssl s_client -connect $h -servername ${h%:*} -showcerts 2>/dev/null | grep -E '^ *[0-9] s:|Verify return code'
+  done
+----
+
+. Log in. Use `api.my-hcp-cluster.{ocp_domain}` instead if you kept the default API server certificate. There should be no `WARNING: Using insecure TLS client config` and no x509 error.
++
+[source,bash,subs="attributes+"]
+----
+$ oc login -u admin https://api-custom.my-hcp-cluster.{ocp_domain}:6443
+----
+
+==== Troubleshooting x509 Errors
+`oc login` connects to two endpoints: the API server, then the OAuth server. Find out which one fails before changing anything.
+
+[source,bash,subs="attributes+"]
+----
+$ curl -sS https://api-custom.my-hcp-cluster.{ocp_domain}:6443/version
+$ curl -sS https://${OAUTH_HOST}/healthz
+$ oc login -u admin https://api-custom.my-hcp-cluster.{ocp_domain}:6443 --loglevel=6 2>&1 | grep -iE 'x509|https://'
+----
+
+* `WARNING: Using insecure TLS client config`: the kubeconfig cluster entry has `insecure-skip-tls-verify: true`, usually from an earlier `oc login --insecure-skip-tls-verify`. Any CA set on that entry is ignored. Turn it off, or delete the entry and log in again.
++
+[source,bash]
+----
+$ oc config view --raw -o jsonpath='{range .clusters[*]}{.name}{"  insecure="}{.cluster.insecure-skip-tls-verify}{"\n"}{end}'
+$ oc config set-cluster <ENTRY_NAME> --insecure-skip-tls-verify=false
+$ oc config set-cluster <ENTRY_NAME> --certificate-authority=/path/to/root-ca.crt --embed-certs=true
+----
+* `certificate signed by unknown authority` on the API host while the API serves the new certificate: the CA is not in the kubeconfig or the trust store. Check that the CA in the active cluster entry has the same fingerprint as the issuer, and that `SSL_CERT_FILE` or `SSL_CERT_DIR` is not set.
+* `certificate signed by unknown authority` on the OAuth host only (the API `curl` returns JSON): the OAuth server certificate is not trusted on the client. Trust its CA, or configure the OAuth certificate as described above.
+* `certificate is valid for ..., not ...`: the hostname is not in the certificate `subjectAltName`. Trusting more CAs does not fix this. Reissue the certificate with the hostname, or give that route its own certificate.
+* `certificate relies on legacy Common Name field, use SANs instead`: the certificate has the hostname only in the CN. Reissue it with a `subjectAltName`.
+* A self-signed certificate is in `/etc/pki/ca-trust/source/anchors/` but `openssl verify -CAfile /etc/pki/tls/certs/ca-bundle.crt <cert>` fails: check `openssl x509 -in <cert> -noout -ext basicConstraints`. A self-signed certificate without `CA:TRUE` may not be extracted as a trust anchor. Reissue it with `basicConstraints=critical,CA:TRUE`, or sign the server certificates with a private CA and trust that CA.
+
 === Disabling Remote Health Reporting (Insights Operator)
 In a disconnected environment the Insights Operator cannot upload reports, and it reports as degraded. Removing the `cloud.openshift.com` entry from the pull secret disables remote health reporting: both Telemetry and the Insights Operator. The hosted cluster takes its global pull secret from the `pull-secret` secret referenced by the `HostedCluster`, which was created without that entry in the Hosted Control Planes section.
 

@@ -521,6 +521,8 @@ $ oc adm release info -a /path/to/pull-secret.json \
 
 $ oc create configmap user-ca-bundle --from-file=ca-bundle.crt=/path/to/mirror-registry-ca.pem -n clusters
 ----
++
+NOTE: `user-ca-bundle` must stay in the `clusters` namespace (the `HostedCluster` namespace) on the management cluster. If the hosted cluster will use certificates signed by an organisation root CA or intermediate CA, add those CAs to the same `ca-bundle.crt`. See "Configuring Custom Certificates for the Hosted Cluster" in the Hosted Cluster Post-Installation section.
 
 . Generate the hosted cluster etcd encryption key. This is a new 32-byte AES-CBC key for this hosted cluster, not a key from the management cluster. Keep the Secret. Without it, etcd data from this cluster cannot be decrypted.
 +
@@ -823,6 +825,16 @@ spec:
 ----
 $ oc apply -f hostedcluster.yaml
 ----
++
+[NOTE]
+====
+`spec.services` (the service publishing strategy) cannot be changed after the hosted cluster is created. Decide the hostnames before you apply the `HostedCluster`:
+
+* `OAuthServer` uses `type: Route` with no `hostname`, so the OAuth route gets a generated host on the management cluster. A custom OAuth certificate must match that generated host. To use a fixed OAuth hostname instead, set `route.hostname` under `OAuthServer` now.
+* A custom API server certificate cannot reuse the external API address that HyperShift already puts in the default API server certificate. It needs a separate name set in `spec.kubeAPIServerDNSName`.
+
+Custom certificates are applied after installation. See "Configuring Custom Certificates for the Hosted Cluster" in the Hosted Cluster Post-Installation section.
+====
 
 . Create the infra and worker `NodePool` resources.
 +
