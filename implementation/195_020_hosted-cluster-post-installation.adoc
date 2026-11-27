@@ -2,7 +2,7 @@
 Run these steps with the hosted cluster kubeconfig. Mirror rules are already set on the `HostedCluster` `imageContentSources`, and `disableAllDefaultSources: true` is already set under `configuration.operatorhub`. The hosted cluster `mirror` admission policy rejects changes to `ImageDigestMirrorSet`, `ImageTagMirrorSet`, and `OperatorHub`.
 
 === Creating the Catalog Source
-The Software Catalog stays empty until a `CatalogSource` exists on the hosted cluster. `olmCatalogPlacement: management` runs the catalog pod on the management cluster in `clusters-my-hcp-cluster`.
+The Software Catalog stays empty until a `CatalogSource` exists on the hosted cluster. `olmCatalogPlacement: management` only places the default catalogs on the management cluster. A `CatalogSource` that you create on the hosted cluster runs its catalog pod in `openshift-marketplace` on the hosted cluster.
 
 . Move into the oc-mirror `cluster-resources` directory.
 +
@@ -29,11 +29,11 @@ NAME                                              STATUS
 cs-redhat-operator-index-v{ocp_version_dash_format}   READY
 ----
 
-. On the management cluster, confirm the catalog pod is running in the control plane namespace.
+. Confirm the catalog pod is running in `openshift-marketplace` on the hosted cluster.
 +
 [source,bash]
 ----
-$ oc get pods -n clusters-my-hcp-cluster | grep catalog
+$ oc --kubeconfig=$HOME/my-hcp-cluster-kubeconfig get pods -n openshift-marketplace
 ----
 
 === Granting cluster-admin to the admin user
@@ -154,7 +154,7 @@ $ echo | openssl s_client -connect ${OAUTH_HOST}:443 -servername ${OAUTH_HOST} 2
 ----
 
 ==== Configuring the Kubernetes API Server Certificate
-The `HostedCluster` automatically includes the external API address in the default API server certificate. If the same hostname is also in a custom certificate, the configuration is rejected. A custom API server certificate therefore needs its own hostname, set in `spec.kubeAPIServerDNSName`. The only exception is AWS with `Private` or `PublicAndPrivate` endpoint access.
+The `HostedCluster` can include the external API address in the default API server certificate. If the same hostname is also in a custom certificate, the configuration is rejected. In that case a custom API server certificate needs its own hostname, set in `spec.kubeAPIServerDNSName`. The only exception is AWS with `Private` or `PublicAndPrivate` endpoint access.
 
 . Check which names the default API server certificate already covers. Do not reuse any of these names in the custom certificate.
 +
@@ -163,19 +163,48 @@ The `HostedCluster` automatically includes the external API address in the defau
 $ echo | openssl s_client -connect api.my-hcp-cluster.{ocp_domain}:6443 -servername api.my-hcp-cluster.{ocp_domain} 2>/dev/null \
   | openssl x509 -noout -ext subjectAltName
 ----
-
-. Create a DNS record for the custom API name that points to the same API load balancer IP (`<HOSTED_API_LB_IP>`).
 +
-[source,bash,subs="attributes+"]
-----
-$ dig +short api-custom.my-hcp-cluster.{ocp_domain}
-----
+If `api.my-hcp-cluster.{ocp_domain}` is not in the list, follow Option A. If it is already in the list, follow Option B.
 
 . Create the certificate `Secret` in the `clusters` namespace.
 +
 [source,bash]
 ----
 $ oc create secret tls my-hcp-cluster-kas-cert --cert=api-fullchain.crt --key=api.key -n clusters
+----
+
+===== Option A: The External API Name Is Not in the Default Certificate
+Add the certificate for `api.my-hcp-cluster.{ocp_domain}` directly. No `kubeAPIServerDNSName`, no new DNS record, and no custom kubeconfig are needed.
+
+. Add the certificate to `namedCertificates`. Keep the OAuth entry in the same list.
++
+[source,yaml,subs="attributes+"]
+----
+$ oc edit hostedcluster my-hcp-cluster -n clusters
+
+spec:
+  configuration:
+    apiServer:
+      servingCerts:
+        namedCertificates:
+        - names:
+          - api.my-hcp-cluster.{ocp_domain}
+          servingCertificate:
+            name: my-hcp-cluster-kas-cert
+        - names:
+          - <OAUTH_HOST>
+          servingCertificate:
+            name: my-hcp-cluster-oauth-cert
+----
+
+===== Option B: The External API Name Is Already in the Default Certificate
+Use a second hostname (`api-custom.my-hcp-cluster.{ocp_domain}`) for the custom certificate.
+
+. Create a DNS record for the custom API name that points to the same API load balancer IP (`<HCP_API_IP>`).
++
+[source,bash,subs="attributes+"]
+----
+$ dig +short api-custom.my-hcp-cluster.{ocp_domain}
 ----
 
 . Set `kubeAPIServerDNSName` and add the certificate to `namedCertificates`. Keep the OAuth entry in the same list.
@@ -207,6 +236,7 @@ spec:
 $ oc extract secret/my-hcp-cluster-custom-admin-kubeconfig -n clusters --to=- > ~/my-hcp-cluster-custom-kubeconfig
 ----
 
+===== Checking the Result
 . If the change is rejected, read the `HostedCluster` conditions.
 +
 [source,bash]
@@ -227,7 +257,7 @@ The certificate can be a wildcard (`*.apps.my-hcp-cluster.{ocp_domain}`) or a SA
 $ SAN=$(openssl x509 -in apps-fullchain.crt -noout -ext subjectAltName | tr ',' '\n' | sed 's/ *DNS://')
 $ oc --kubeconfig=$HOME/my-hcp-cluster-kubeconfig get routes -A \
   -o jsonpath='{range .items[*]}{.metadata.namespace}{"/"}{.metadata.name}{" "}{.spec.host}{"\n"}{end}' \
-  | while read r h; do echo "$SAN" | grep -qx "$h" || echo "NOT-IN-SAN  $r  $h"; done
+  | while read r h; do echo "$SAN" | grep -qxF -e "$h" -e "*.${h#*.}" || echo "NOT-IN-SAN  $r  $h"; done
 ----
 
 . Create the certificate `Secret` in `openshift-ingress` on the hosted cluster.
@@ -268,31 +298,32 @@ $ sudo cp /path/to/root-ca.crt /etc/pki/ca-trust/source/anchors/
 $ sudo update-ca-trust extract
 ----
 
-. Verify that each endpoint sends its chain and is trusted. `Verify return code: 0 (ok)` means the chain and the trust store are fine. If only `0 s:` is listed, the server is not sending the intermediate CA. Put the full chain in its secret.
+. Verify that each endpoint sends its chain and is trusted. `Verify return code: 0 (ok)` means the chain and the trust store are fine. If only `0 s:` is listed, the server is not sending the intermediate CA. Put the full chain in its secret. Set `API_HOST` to `api-custom.my-hcp-cluster.{ocp_domain}` if you used the second hostname (Option B), otherwise to `api.my-hcp-cluster.{ocp_domain}`.
 +
 [source,bash,subs="attributes+"]
 ----
-$ for h in api-custom.my-hcp-cluster.{ocp_domain}:6443 ${OAUTH_HOST}:443 console-openshift-console.apps.my-hcp-cluster.{ocp_domain}:443; do
+$ API_HOST=api-custom.my-hcp-cluster.{ocp_domain}
+$ for h in $API_HOST:6443 $OAUTH_HOST:443 console-openshift-console.apps.my-hcp-cluster.{ocp_domain}:443; do
     echo "== $h"
     echo | openssl s_client -connect $h -servername ${h%:*} -showcerts 2>/dev/null | grep -E '^ *[0-9] s:|Verify return code'
   done
 ----
 
-. Log in. Use `api.my-hcp-cluster.{ocp_domain}` instead if you kept the default API server certificate. There should be no `WARNING: Using insecure TLS client config` and no x509 error.
+. Log in. `$API_HOST` is `api-custom.my-hcp-cluster.{ocp_domain}` if you used the second hostname, otherwise `api.my-hcp-cluster.{ocp_domain}` (Option A, or if you kept the default API server certificate). There should be no `WARNING: Using insecure TLS client config` and no x509 error.
 +
-[source,bash,subs="attributes+"]
+[source,bash]
 ----
-$ oc login -u admin https://api-custom.my-hcp-cluster.{ocp_domain}:6443
+$ oc login -u admin https://$API_HOST:6443
 ----
 
 ==== Troubleshooting x509 Errors
-`oc login` connects to two endpoints: the API server, then the OAuth server. Find out which one fails before changing anything.
+`oc login` connects to two endpoints: the API server, then the OAuth server. Find out which one fails before changing anything. `$API_HOST` is `api-custom.my-hcp-cluster.{ocp_domain}` if you used the second hostname, otherwise `api.my-hcp-cluster.{ocp_domain}`.
 
-[source,bash,subs="attributes+"]
+[source,bash]
 ----
-$ curl -sS https://api-custom.my-hcp-cluster.{ocp_domain}:6443/version
-$ curl -sS https://${OAUTH_HOST}/healthz
-$ oc login -u admin https://api-custom.my-hcp-cluster.{ocp_domain}:6443 --loglevel=6 2>&1 | grep -iE 'x509|https://'
+$ curl -sS https://$API_HOST:6443/version
+$ curl -sS https://$OAUTH_HOST/healthz
+$ oc login -u admin https://$API_HOST:6443 --loglevel=6 2>&1 | grep -iE 'x509|https://'
 ----
 
 * `WARNING: Using insecure TLS client config`: the kubeconfig cluster entry has `insecure-skip-tls-verify: true`, usually from an earlier `oc login --insecure-skip-tls-verify`. Any CA set on that entry is ignored. Turn it off, or delete the entry and log in again.
@@ -328,6 +359,8 @@ $ oc extract secret/pull-secret -n clusters --to=. --confirm
 $ jq -c 'del(.auths."cloud.openshift.com")' .dockerconfigjson > dockerconfigjson-no-insights
 $ oc set data secret/pull-secret -n clusters --from-file=.dockerconfigjson=dockerconfigjson-no-insights
 ----
++
+WARNING: The pull secret is part of every NodePool payload. Changing it may trigger a rolling update of all NodePools in the hosted cluster. Plan this change for a maintenance window.
 +
 NOTE: It can take several minutes for the change to reach the hosted cluster.
 

@@ -47,12 +47,12 @@ mirror-registry
 ----
 $ ./mirror-registry install \
   --quayHostname {ocp_mirror_registry_server}:{ocp_mirror_registry_port} \
-  --quayRoot {ocp_mirror_registry_dir} \
+  --quayRoot {ocp_mirror_registry_dir}/quay \
   --initUser admin \
   --initPassword password
 
 ...
-INFO[202X-01-01 00:00:00] Quay installed successfully, config data is stored in {ocp_mirror_registry_dir}
+INFO[202X-01-01 00:00:00] Quay installed successfully, config data is stored in {ocp_mirror_registry_dir}/quay
 INFO[202X-01-01 00:00:00] Quay is available at https://{ocp_mirror_registry_server}:{ocp_mirror_registry_port} with credentials (admin, password)
 ----
 +
@@ -62,10 +62,17 @@ NOTE: Replace `password` with a strong password. Use the same credentials in the
 +
 [source,bash,subs="attributes+"]
 ----
-$ sudo cp {ocp_mirror_registry_dir}/quay-rootCA/rootCA.pem \
+$ sudo cp {ocp_mirror_registry_dir}/quay/quay-rootCA/rootCA.pem \
   /etc/pki/ca-trust/source/anchors/mirror-registry-CA.pem
 
 $ sudo update-ca-trust
+----
++
+Copy `rootCA.pem` to the bastion server. The bastion trust store is updated in the bastion section.
++
+[source,bash,subs="attributes+"]
+----
+$ scp {ocp_mirror_registry_dir}/quay/quay-rootCA/rootCA.pem {ocp_bastion_host}:~/
 ----
 
 . Encode the mirror registry credentials in `base64` format, following the `admin:password` convention.

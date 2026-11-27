@@ -12,19 +12,35 @@ LVMS (TopoLVM) takes unused disks on the OpenShift nodes, builds a volume group,
 . Ensure that **LVM Storage** is listed in the `openshift-lvm-storage` namespace with a status of **Succeeded**.
 
 === Creating the LVMCluster
-Use the by-id path of each unused data disk. Leave the operating system disk out of the device selector. Each `scsi-` symlink exists on only one node. Put both names under `optionalPaths`. Each node uses the path it has. `paths` with one disk fails the other node with `lstat ... no such file or directory`.
+Use the by-id path of each unused data disk. Leave the operating system disk out of the device selector. Each `scsi-` symlink exists on only one node. Put all names under `optionalPaths`. Each node uses the path it has. `paths` with one disk fails the other nodes with `lstat ... no such file or directory`.
 
+ifdef::infra_nodes[]
 . List `/dev/disk/by-id` on each infra node (the example assumes two; add one path per infra node). Ignore `-part` links. Copy one `scsi-` name from each node.
+endif::[]
+ifndef::infra_nodes[]
+. List `/dev/disk/by-id` on each node (node1-3). Ignore `-part` links. Copy one `scsi-` name from each node.
+endif::[]
 +
 [source,bash]
 ----
+ifdef::infra_nodes[]
 $ for node in $(oc get nodes -l node-role.kubernetes.io/infra -o name); do
+endif::[]
+ifndef::infra_nodes[]
+$ for node in $(oc get nodes -l node-role.kubernetes.io/worker -o name); do
+endif::[]
   echo "===== ${node#node/} ====="
   oc debug "$node" -T -- chroot /host ls -l /dev/disk/by-id
 done
 ----
 
-. Create the `LVMCluster`. `default: true` on the device class named `csi` creates the `lvms-csi` StorageClass. The toleration lets `vg-manager` run on the infra taint. The `nodeSelector` keeps the volume group on both infra nodes.
+. Create the `LVMCluster`. `default: true` on the device class named `csi` creates the `lvms-csi` StorageClass.
+ifdef::infra_nodes[]
+The toleration lets `vg-manager` run on the infra taint. The `nodeSelector` keeps the volume group on both infra nodes.
+endif::[]
+ifndef::infra_nodes[]
+Without a `nodeSelector`, the volume group is created on all three nodes.
+endif::[]
 +
 [source,yaml]
 ----
@@ -36,10 +52,12 @@ metadata:
   name: lvmcluster
   namespace: openshift-lvm-storage
 spec:
+ifdef::infra_nodes[]
   tolerations:
   - effect: NoSchedule
     key: node-role.kubernetes.io/infra
     operator: Exists
+endif::[]
   storage:
     deviceClasses:
     - default: true
@@ -47,14 +65,21 @@ spec:
         optionalPaths:
         - /dev/disk/by-id/<DISK_ID_NODE_1>
         - /dev/disk/by-id/<DISK_ID_NODE_2>
+ifdef::infra_nodes[]
         # add one by-id path per infra node, e.g. <DISK_ID_NODE_3>
+endif::[]
+ifndef::infra_nodes[]
+        - /dev/disk/by-id/<DISK_ID_NODE_3>
+endif::[]
       fstype: xfs
       name: csi
+ifdef::infra_nodes[]
       nodeSelector:
         nodeSelectorTerms:
         - matchExpressions:
           - key: node-role.kubernetes.io/infra
             operator: Exists
+endif::[]
 ----
 +
 [source,bash]

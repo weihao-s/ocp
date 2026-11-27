@@ -84,7 +84,10 @@ INFO Consuming Install Config from target directory
 WARNING Making control-plane schedulable by setting MastersSchedulable to true for Scheduler cluster settings
 INFO Manifests created in: manifests and openshift
 ----
++
+NOTE: For a compact cluster, the control plane nodes also run workloads, so `mastersSchedulable` must stay `true`.
 
+ifdef::infra_nodes[]
 . To prevent pods from being scheduled onto the Control Plane (Master) nodes, set the `mastersSchedulable` value to `false` in the `manifests/cluster-scheduler-02-config.yml` file.
 +
 [source,yaml]
@@ -102,6 +105,7 @@ spec:
     name: ""
 status: {}
 ----
+endif::[]
 
 . Configure the chrony time service for all nodes at installation time, so that the nodes use the local NTP server from the first boot and no separate machine config is needed after installation. Create a Butane config for the control plane and worker nodes, then convert both into machine configs in the `openshift` manifests directory. The `butane` binary is installed on the bastion server in the Bastion Server section.
 +
@@ -216,9 +220,9 @@ $ systemctl status httpd
            ├─18065 /usr/sbin/httpd -DFOREGROUND
            └─18066 /usr/sbin/httpd -DFOREGROUND
 
-Jan 01 00:00:00 bastion.{ocp_name}.{ocp_domain} systemd[1]: Starting The Apache HTTP Server...
-Jan 01 00:00:00 bastion.{ocp_name}.{ocp_domain} systemd[1]: Started The Apache HTTP Server.
-Jan 01 00:00:00 bastion.{ocp_name}.{ocp_domain} httpd[18043]: Server configured, listening on: port 8080
+Jan 01 00:00:00 {ocp_bastion_host} systemd[1]: Starting The Apache HTTP Server...
+Jan 01 00:00:00 {ocp_bastion_host} systemd[1]: Started The Apache HTTP Server.
+Jan 01 00:00:00 {ocp_bastion_host} httpd[18043]: Server configured, listening on: port 8080
 ----
 
 . Create the `ocp/ignition` directory under `/var/www/html`, and copy the ignition files over.
@@ -321,7 +325,7 @@ You can check the partitions by running the `lsblk` command.
 [source,bash,subs="attributes+"]
 ----
 $ coreos-installer install --insecure-ignition --copy-network \
-  --ignition-url=http://bastion.{ocp_name}.{ocp_domain}:8080/ocp/ignition/bootstrap.ign /dev/sdX
+  --ignition-url=http://{ocp_bastion_host}:8080/ocp/ignition/bootstrap.ign /dev/sdX
 ----
 +
 *Master Node*
@@ -329,16 +333,18 @@ $ coreos-installer install --insecure-ignition --copy-network \
 [source,bash,subs="attributes+"]
 ----
 $ coreos-installer install --insecure-ignition --copy-network \
-  --ignition-url=http://bastion.{ocp_name}.{ocp_domain}:8080/ocp/ignition/master.ign /dev/sdX
+  --ignition-url=http://{ocp_bastion_host}:8080/ocp/ignition/master.ign /dev/sdX
 ----
+ifdef::infra_nodes[]
 +
 *Worker Node*
 +
 [source,bash,subs="attributes+"]
 ----
 $ coreos-installer install --insecure-ignition --copy-network \
-  --ignition-url=http://bastion.{ocp_name}.{ocp_domain}:8080/ocp/ignition/worker.ign /dev/sdX
+  --ignition-url=http://{ocp_bastion_host}:8080/ocp/ignition/worker.ign /dev/sdX
 ----
+endif::[]
 
 . Upon executing the command, the following logs will appear. Once the *Install complete* message is displayed, shut down the node.
 +
@@ -403,7 +409,9 @@ INFO It is now safe to remove the bootstrap resources
 ----
 
 ==== Begin the Installation Process
+ifdef::infra_nodes[]
 . Once the bootstrapping process is complete, power on the *worker* nodes.
+endif::[]
 
 . To verify that control plane nodes are up and running, verify that the nodes are in `Ready` status.
 +
@@ -415,10 +423,10 @@ $ oc whoami
 system:admin
 
 $ oc get nodes
-NAME                              STATUS   ROLES                  AGE   VERSION
-master1.{ocp_name}.{ocp_domain}   Ready    control-plane,master   1m    v1.xx.x+xxxxxxx
-master2.{ocp_name}.{ocp_domain}   Ready    control-plane,master   1m    v1.xx.x+xxxxxxx
-master3.{ocp_name}.{ocp_domain}   Ready    control-plane,master   1m    v1.xx.x+xxxxxxx
+NAME                            STATUS   ROLES                         AGE   VERSION
+node1.{ocp_name}.{ocp_domain}   Ready    control-plane,master,worker   1m    v1.xx.x+xxxxxxx
+node2.{ocp_name}.{ocp_domain}   Ready    control-plane,master,worker   1m    v1.xx.x+xxxxxxx
+node3.{ocp_name}.{ocp_domain}   Ready    control-plane,master,worker   1m    v1.xx.x+xxxxxxx
 ----
 
 . Approve all incoming pending `CertificateSigningRequests`. The worker nodes cannot join the cluster, and the ingress routers cannot start on them, until their CSRs are approved.
@@ -464,12 +472,10 @@ INFO Login to the console with user: "kubeadmin", password: "<random_password>"
 [source,bash,subs="attributes+"]
 ----
 $ oc get nodes
-NAME                              STATUS   ROLES                  AGE   VERSION
-master1.{ocp_name}.{ocp_domain}   Ready    control-plane,master   1h    v1.xx.x+xxxxxxx
-master2.{ocp_name}.{ocp_domain}   Ready    control-plane,master   1h    v1.xx.x+xxxxxxx
-master3.{ocp_name}.{ocp_domain}   Ready    control-plane,master   1h    v1.xx.x+xxxxxxx
-worker1.{ocp_name}.{ocp_domain}   Ready    worker                 10m   v1.xx.x+xxxxxxx
-worker2.{ocp_name}.{ocp_domain}   Ready    worker                 10m   v1.xx.x+xxxxxxx
+NAME                            STATUS   ROLES                         AGE   VERSION
+node1.{ocp_name}.{ocp_domain}   Ready    control-plane,master,worker   1h    v1.xx.x+xxxxxxx
+node2.{ocp_name}.{ocp_domain}   Ready    control-plane,master,worker   1h    v1.xx.x+xxxxxxx
+node3.{ocp_name}.{ocp_domain}   Ready    control-plane,master,worker   1h    v1.xx.x+xxxxxxx
 ----
 
 . Verify that all `ClusterOperators` report an `Available` status of `True`, while both `Progressing` and `Degraded` statuses are `False`.

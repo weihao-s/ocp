@@ -13,6 +13,7 @@
 
 === Configuring the Argo CD Instance
 . Upon successful installation of the operator, an ArgoCD instance will be created automatically.
+ifdef::infra_nodes[]
 Run the default ArgoCD instance on infra nodes, with taints & tolerations, through the `GitopsService` resource. Tolerations added directly to the ArgoCD instance are overwritten by the operator.
 +
 [source,bash]
@@ -28,6 +29,7 @@ gitopsservice.pipelines.openshift.io/cluster patched
 ----
 $ oc get pods -n openshift-gitops -o wide
 ----
+endif::infra_nodes[]
 
 . On the top right of your console webpage, click on the square and then **Cluster Argo CD**. The login page of the Argo CD UI is displayed in a new window.
 . Click on **Log In Via OpenShift** and use the same cluster credentials to access ArgoCD.

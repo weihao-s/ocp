@@ -7,7 +7,7 @@ By default, Podman storage is located in `~/.local/share/containers` for non-roo
 
 Since the `{ocp_mirror_registry_dir}` directory will be configured to accommodate the storage required for mirroring, it is recommended to relocate the default Podman storage location there as well.
 
-NOTE: Podman storage is placed in the `{ocp_mirror_registry_dir}/containers` subdirectory, so it does not share the top-level directory with the mirror registry (`--quayRoot`) and the oc-mirror cache.
+NOTE: Podman storage is placed in the `{ocp_mirror_registry_dir}/containers` subdirectory, so it does not share the top-level directory with the mirror registry (`--quayRoot {ocp_mirror_registry_dir}/quay`) and the oc-mirror cache.
 
 === Creating a Dedicated Partition for Mirror Registry
 NOTE: Run these steps on each mirror registry server. Replace `/dev/vdX` with the dedicated block device for the registry.

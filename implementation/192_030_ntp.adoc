@@ -3,17 +3,17 @@ By default, OpenShift clusters are configured to use public Network Time Protoco
 
 Therefore, a local NTP server must be available within the network to provide a time source for the cluster.
 
-NOTE: Apply the steps below on the bastion, mirror registry and load balancer servers. Replace `<NTP-IPAddr>` with your NTP server. The cluster nodes get the same NTP source from `additionalNTPSources` in `agent-config.yaml` (Agent-Based Installer), or from the chrony manifests added during installation (User-Provisioned Infrastructure).
+NOTE: Apply the steps below on the bastion, mirror registry and load balancer servers. Replace `{ocp_ntp_server}` with your NTP server. The cluster nodes get the same NTP source from `additionalNTPSources` in `agent-config.yaml` (Agent-Based Installer), or from the chrony manifests added during installation (User-Provisioned Infrastructure).
 
 . To configure this, update the `/etc/chrony.conf` file to point to your local NTP source.
 +
-[source,bash]
+[source,bash,subs="attributes+"]
 ----
 $ sudo vi /etc/chrony.conf
 
 ...
-# pool 2.rhel.pool.org iburst
-server <NTP-IPAddr>
+# pool 2.rhel.pool.ntp.org iburst
+server {ocp_ntp_server}
 ----
 
 . Restart the `chronyd` service.
@@ -25,12 +25,12 @@ $ sudo systemctl restart chronyd
 
 . Verify that the NTP source is reachable and working.
 +
-[source,bash]
+[source,bash,subs="attributes+"]
 ----
 $ chronyc sources
 MS Name/IP address         Stratum Poll Reach LastRx Last sample
 ===============================================================================
-^* <NTP-IPAddr>                    3   6     3     1    +33ms[  +33ms] +/-   38ms
+^* {ocp_ntp_server}                        3   6     3     1    +33ms[  +33ms] +/-   38ms
 ----
 +
 A `^*` marker indicates the source is selected and synchronised. A `^?` marker means the source is unreachable.

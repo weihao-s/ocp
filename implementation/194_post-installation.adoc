@@ -58,7 +58,7 @@ ifdef::enable_ocpvirt[]
 include::194_130_ocpvirt.adoc[leveloffset=+1]
 endif::[]
 
-ifdef::enable_acm[]
+ifdef::enable_acm,enable_hypershift[]
 include::194_140_acm.adoc[leveloffset=+1]
 endif::[]
 

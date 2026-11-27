@@ -83,7 +83,7 @@ spec:
 ipaddresspool.metallb.io/hcp-api created
 ----
 +
-NOTE: Replace `<HCP_API_IP>` with an unused IP address in the machine network. It must not overlap with the application pool in the MetalLB Operator section. `autoAssign: false` keeps other `LoadBalancer` services from taking this IP; the hosted cluster API service requests it explicitly.
+NOTE: Replace `<HCP_API_IP>` with an unused IP address in the machine network. It must not overlap with the application pool in the MetalLB Operator section. `autoAssign: false` keeps other `LoadBalancer` services from taking this IP. MetalLB then assigns it only to a service that requests the pool, so the hosted cluster API service (`kube-apiserver` in `clusters-my-hcp-cluster`) must be annotated with `metallb.io/address-pool: hcp-api` after the `HostedCluster` is created. That step is in "Creating a Hosted Cluster (Agent Platform)".
 
 . Create the Layer 2 advertisement for the hosted cluster address pool.
 +
@@ -117,7 +117,7 @@ NAME                         AGE
 metallb.metallb.io/metallb   1m
 
 NAME                              AUTO ASSIGN   AVOID BUGGY IPS   ADDRESSES
-ipaddresspool.metallb.io/hcp-api  true          true              ["<HCP_API_IP>/32"]
+ipaddresspool.metallb.io/hcp-api  false         true              ["<HCP_API_IP>/32"]
 
 NAME                                               IPADDRESSPOOLS
 l2advertisement.metallb.io/hcp-l2advertisement      ["hcp-api"]
@@ -233,6 +233,13 @@ $ curl -I http://bastion.{ocp_name}.{ocp_domain}:80/rhcos-9.8.20260715-1-live.x8
 HTTP/1.1 200 OK
 ----
 
+ifeval::["{storage}" == "odf"]
+:hcp_storage_class: ocs-storagecluster-ceph-rbd
+endif::[]
+ifeval::["{storage}" == "lvms"]
+:hcp_storage_class: lvms-csi
+endif::[]
+
 === Creating the AgentServiceConfig
 Create the `AgentServiceConfig` *after* the RHCOS live ISO is reachable on `httpd`. Assisted Service (Multicluster Engine) uses the `osImages` entry to generate the discovery / embedded ISO for hosted cluster nodes.
 
@@ -309,21 +316,21 @@ spec:
     resources:
       requests:
         storage: 10Gi
-    storageClassName: ocs-storagecluster-ceph-rbd
+    storageClassName: {hcp_storage_class}
   filesystemStorage:
     accessModes:
     - ReadWriteOnce
     resources:
       requests:
         storage: 100Gi
-    storageClassName: ocs-storagecluster-ceph-rbd
+    storageClassName: {hcp_storage_class}
   imageStorage:
     accessModes:
     - ReadWriteOnce
     resources:
       requests:
         storage: 50Gi
-    storageClassName: ocs-storagecluster-ceph-rbd
+    storageClassName: {hcp_storage_class}
   mirrorRegistryRef:
     name: custom-registries
   osImages:
@@ -356,7 +363,7 @@ You need two namespaces on the management cluster:
 * `clusters` — where the `HostedCluster` / `NodePool` live
 * `my-hcp-cluster` — where Assisted Service tracks the workers (`InfraEnv`, `NMStateConfig`, `Agent`)
 
-HyperShift also creates `clusters-my-hcp-cluster` for the control-plane pods / API Service. The MetalLB pool from earlier assigns the API VIP there.
+HyperShift also creates `clusters-my-hcp-cluster` for the control-plane pods / API Service. The MetalLB pool from earlier assigns the API VIP there, once the `kube-apiserver` service is annotated to request the `hcp-api` pool.
 
 Ingress = external LB (TCP 443) to the worker node IPs.
 
@@ -364,7 +371,7 @@ Ingress = external LB (TCP 443) to the worker node IPs.
 +
 [source,bash,subs="attributes+"]
 ----
-# api.my-hcp-cluster.{ocp_domain}      -> <HOSTED_API_LB_IP>
+# api.my-hcp-cluster.{ocp_domain}      -> <HCP_API_IP>
 # *.apps.my-hcp-cluster.{ocp_domain}   -> <HOSTED_INGRESS_LB_IP>
 
 $ dig +short api.my-hcp-cluster.{ocp_domain}
@@ -508,6 +515,7 @@ rules:
 +
 [source,bash]
 ----
+$ oc create namespace clusters-my-hcp-cluster
 $ oc apply -f capi-provider-role.yaml
 ----
 
@@ -709,7 +717,7 @@ spec:
       storage:
         persistentVolume:
           size: 8Gi
-          storageClassName: ocs-storagecluster-ceph-rbd
+          storageClassName: {hcp_storage_class}
         type: PersistentVolume
     managementType: Managed
   fips: false
@@ -831,10 +839,28 @@ $ oc apply -f hostedcluster.yaml
 `spec.services` (the service publishing strategy) cannot be changed after the hosted cluster is created. Decide the hostnames before you apply the `HostedCluster`:
 
 * `OAuthServer` uses `type: Route` with no `hostname`, so the OAuth route gets a generated host on the management cluster. A custom OAuth certificate must match that generated host. To use a fixed OAuth hostname instead, set `route.hostname` under `OAuthServer` now.
-* A custom API server certificate cannot reuse the external API address that HyperShift already puts in the default API server certificate. It needs a separate name set in `spec.kubeAPIServerDNSName`.
+* A custom API server certificate cannot reuse the external API address if HyperShift already puts that address in the default API server certificate. Only in that case, it needs a separate name set in `spec.kubeAPIServerDNSName`. Otherwise, the custom certificate can use the external API name directly.
 
 Custom certificates are applied after installation. See "Configuring Custom Certificates for the Hosted Cluster" in the Hosted Cluster Post-Installation section.
 ====
+
+. Assign the API VIP from the `hcp-api` pool. The pool has `autoAssign: false`, so the `kube-apiserver` service stays `<pending>` until it requests the pool. Wait until HyperShift creates the service in `clusters-my-hcp-cluster`, then annotate it.
++
+[source,bash]
+----
+$ oc get svc kube-apiserver -n clusters-my-hcp-cluster
+$ oc annotate service kube-apiserver -n clusters-my-hcp-cluster metallb.io/address-pool=hcp-api
+----
++
+Verify that `EXTERNAL-IP` is `<HCP_API_IP>`.
++
+[source,bash]
+----
+$ oc get svc kube-apiserver -n clusters-my-hcp-cluster
+
+NAME             TYPE           CLUSTER-IP     EXTERNAL-IP     PORT(S)          AGE
+kube-apiserver   LoadBalancer   172.30.x.x     <HCP_API_IP>    6443:3xxxx/TCP   2m
+----
 
 . Create the infra and worker `NodePool` resources.
 +
@@ -854,11 +880,8 @@ spec:
   - name: chrony-infra-config
   management:
     autoRepair: false
-    replace:
-      rollingUpdate:
-        maxSurge: 1
-        maxUnavailable: 0
-      strategy: RollingUpdate
+    inPlace:
+      maxUnavailable: 1
     upgradeType: InPlace
   nodeLabels:
     node-role.kubernetes.io/infra: ""
@@ -897,11 +920,8 @@ spec:
   - name: chrony-worker-config
   management:
     autoRepair: false
-    replace:
-      rollingUpdate:
-        maxSurge: 1
-        maxUnavailable: 0
-      strategy: RollingUpdate
+    inPlace:
+      maxUnavailable: 1
     upgradeType: InPlace
   platform:
     agent:
@@ -953,7 +973,7 @@ my-hcp-cluster-worker   my-hcp-cluster   13              0               False  
 $ oc describe nodepool -n clusters
 ----
 +
-The pool only picks up Agents that are approved and labeled for it. `STATE` moves from `known` to `installing`, then `added-to-existing-cluster`.
+The pool only picks up Agents that are approved and labeled for it. `STATE` moves from `known-unbound` to `binding`, then `installing`, then `added-to-existing-cluster`.
 +
 [source,bash]
 ----
@@ -1044,7 +1064,7 @@ spec:
 $ oc -n my-hcp-cluster patch agent <AGENT_NAME> --type merge -p '{"spec":{"hostname":"worker0"}}'
 ----
 
-. Repeat for the remaining Agents. `hostname-valid` should be `success`, and `STATE` should go back to `known`. The NodePool claims the Agent after that.
+. Repeat for the remaining Agents. `hostname-valid` should be `success`, and `STATE` should go back to `known-unbound`. The NodePool claims the Agent after that.
 +
 [source,bash]
 ----

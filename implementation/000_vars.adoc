@@ -14,7 +14,9 @@
 :ocp_mirror_registry_node1: quay1.{ocp_name}.{ocp_domain}
 :ocp_mirror_registry_node2: quay2.{ocp_name}.{ocp_domain}
 :ocp_bastion_host: bastion.{ocp_name}.{ocp_domain}
-:ocp_lb_host: nginx-dp.{ocp_name}.{ocp_domain}
+:ocp_lb_host: lb.{ocp_name}.{ocp_domain}
+:ocp_lb_node1: lb1.{ocp_name}.{ocp_domain}
+:ocp_lb_node2: lb2.{ocp_name}.{ocp_domain}
 
 // Cluster network (compact cluster: node1-3 are master + worker)
 :ocp_machine_network: 10.0.20.0/24
@@ -25,6 +27,16 @@
 :ocp_node1_ip: 10.0.20.11
 :ocp_node2_ip: 10.0.20.12
 :ocp_node3_ip: 10.0.20.13
+// UPI only: temporary bootstrap node
+:ocp_bootstrap_ip: <BOOTSTRAP-IP>
+
+// Load balancer and mirror registry addresses (Keepalived VIPs)
+:ocp_lb_vip: <LB-VIP>
+:ocp_lb_node1_ip: <LB1-IP>
+:ocp_lb_node2_ip: <LB2-IP>
+:ocp_mirror_registry_vip: <REGISTRY-VIP>
+:ocp_mirror_registry_node1_ip: <REGISTRY1-IP>
+:ocp_mirror_registry_node2_ip: <REGISTRY2-IP>
 
 // ---------- Feature flags ----------
 // Choose one value for each option below.
@@ -36,6 +48,9 @@
 // odf | lvms
 
 // Comment out a flag (prefix with //) to leave that section out of the document.
+// Node layout: leave both commented out for a compact cluster (node1-3 run everything).
+// :infra_nodes:
+// :hub_nodes:
 :registry_ha:
 :enable_ldap:
 // :enable_custom_ingress_cert:

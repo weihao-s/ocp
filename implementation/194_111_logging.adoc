@@ -28,8 +28,14 @@ Loki is a horizontally scalable, highly available, multi-tenant log aggregation 
 === Setting up LokiStack
 IMPORTANT: To configure LokiStack, you must provide an object storage solution to serve as the backend for log data.
 
+ifeval::["{storage}" == "odf"]
 NOTE: This procedure uses an ODF Ceph Object Gateway (RGW) bucket, so OpenShift Data Foundation with the `ocs-storagecluster-ceph-rgw` StorageClass must be deployed first.
+endif::[]
+ifeval::["{storage}" == "lvms"]
+NOTE: LVMS provides block and filesystem volumes only, with no object storage. Use an external S3-compatible endpoint: create the bucket and access keys there, and put the endpoint, bucket name and keys in the `Secret` below. If the endpoint certificate is signed by a private CA, create the `loki-s3-ca` ConfigMap from that CA with `oc create configmap loki-s3-ca --from-file=ca-bundle.crt=<s3-ca.crt> -n openshift-logging`.
+endif::[]
 
+ifeval::["{storage}" == "odf"]
 . Create the `ObjectBucketClaim` CR.
 +
 [source,yaml]
@@ -62,8 +68,14 @@ $ oc get configmap loki-s3 -n openshift-logging -o jsonpath='{.data.BUCKET_NAME}
 $ oc get secret loki-s3 -n openshift-logging -o jsonpath='{.data.AWS_ACCESS_KEY_ID}' | base64 -d; echo
 $ oc get secret loki-s3 -n openshift-logging -o jsonpath='{.data.AWS_SECRET_ACCESS_KEY}' | base64 -d; echo
 ----
+endif::[]
 
+ifeval::["{storage}" == "odf"]
 . Create a `Secret` containing the credentials for the object bucket. Replace `<ACCESS_KEY_ID>`, `<ACCESS_KEY_SECRET>` and `<BUCKET_NAME>` with the values from the previous step.
+endif::[]
+ifeval::["{storage}" == "lvms"]
+. Create a `Secret` containing the credentials for the object bucket. Replace `<ACCESS_KEY_ID>`, `<ACCESS_KEY_SECRET>`, `<BUCKET_NAME>` and `<S3_ENDPOINT>` with the values from the external S3 provider.
+endif::[]
 +
 [source,yaml]
 ----
@@ -78,7 +90,12 @@ stringData:
   access_key_id: <ACCESS_KEY_ID>
   access_key_secret: <ACCESS_KEY_SECRET>
   bucketnames: <BUCKET_NAME>
+ifeval::["{storage}" == "odf"]
   endpoint: https://rook-ceph-rgw-ocs-storagecluster-cephobjectstore.openshift-storage.svc:443
+endif::[]
+ifeval::["{storage}" == "lvms"]
+  endpoint: https://<S3_ENDPOINT>
+endif::[]
 ----
 +
 [source,bash]
@@ -112,12 +129,22 @@ spec:
     secret:
       name: loki-s3-secret
       type: s3
+ifeval::["{storage}" == "odf"]
     tls:
       caName: openshift-service-ca.crt
       key: service-ca.crt
   storageClassName: ocs-storagecluster-ceph-rbd
+endif::[]
+ifeval::["{storage}" == "lvms"]
+    # remove tls if the S3 endpoint uses a publicly trusted certificate
+    tls:
+      caName: loki-s3-ca
+      key: ca-bundle.crt
+  storageClassName: lvms-csi
+endif::[]
   tenants:
     mode: openshift-logging
+ifdef::infra_nodes[]
   template:
     compactor:
       nodeSelector:
@@ -174,7 +201,8 @@ spec:
       tolerations:
       - effect: NoSchedule
         key: node-role.kubernetes.io/infra
-        operator: Exists    
+        operator: Exists
+endif::[]
 ----
 +
 [source,bash]
@@ -228,10 +256,12 @@ metadata:
   namespace: openshift-logging
 spec:
   collector:
+ifdef::infra_nodes[]
     tolerations:
     - key: node-role.kubernetes.io/infra
       operator: Exists
       effect: NoSchedule
+endif::[]
     resources:
       limits:
         cpu: "1"

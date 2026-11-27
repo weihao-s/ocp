@@ -11,9 +11,14 @@
 . Ensure that **Advanced Cluster Management for Kubernetes** is listed in the `open-cluster-management` namespace with a status of **Succeeded**.
 
 === MultiClusterHub
+ifdef::hub_nodes[]
 NOTE: The hub nodes must be labelled and tainted `node-role.kubernetes.io/hub` first. See Taints & Tolerations.
 
 . Create the MultiClusterHub, with taints & toleration on hub nodes.
+endif::hub_nodes[]
+ifndef::hub_nodes[]
+. Create the MultiClusterHub.
+endif::hub_nodes[]
 +
 [source,yaml,subs="attributes+"]
 ----
@@ -26,6 +31,7 @@ metadata:
   namespace: open-cluster-management
   annotations:
     installer.open-cluster-management.io/mce-subscription-spec: '{"source": "cs-redhat-operator-index-v{ocp_version_dash_format}"}'
+ifdef::hub_nodes[]
 spec:
   nodeSelector:
     node-role.kubernetes.io/hub: ""
@@ -33,6 +39,10 @@ spec:
     - effect: NoSchedule
       key: node-role.kubernetes.io/hub
       operator: Exists
+endif::hub_nodes[]
+ifndef::hub_nodes[]
+spec: {}
+endif::hub_nodes[]
 ----
 +
 NOTE: The `mce-subscription-spec` annotation is required in a disconnected environment. It points the multicluster engine subscription at the mirrored catalog source created in the Operator Lifecycle Manager section.
@@ -54,8 +64,16 @@ multiclusterhub   Running   10m
 ----
 
 === MultiClusterObservability
-MultiCluster Observability stores metrics from managed clusters in an S3 bucket and queries them with Thanos. This procedure uses an OpenShift Data Foundation NooBaa bucket. The S3 endpoint certificate is the cluster service CA from the `openshift-service-ca.crt` ConfigMap.
+MultiCluster Observability stores metrics from managed clusters in an S3 bucket and queries them with Thanos.
+ifeval::["{storage}" == "odf"]
+This procedure uses an OpenShift Data Foundation NooBaa bucket. The S3 endpoint certificate is the cluster service CA from the `openshift-service-ca.crt` ConfigMap.
+endif::[]
+ifeval::["{storage}" == "lvms"]
 
+NOTE: LVM Storage does not provide object storage. The Thanos object storage must point at an external S3 endpoint.
+endif::[]
+
+ifeval::["{storage}" == "odf"]
 . Create the object bucket in `open-cluster-management`.
 +
 [source,yaml]
@@ -76,6 +94,7 @@ spec:
 ----
 $ oc create -f noobaa-object-storage.yaml
 ----
+endif::[]
 
 . Create the observability namespace.
 +
@@ -97,6 +116,7 @@ $ oc create secret generic multiclusterhub-operator-pull-secret \
 +
 If you modify the global pull secret later, update this copy as well.
 
+ifeval::["{storage}" == "odf"]
 . Read the bucket name and the bucket credentials, and set the NooBaa S3 endpoint. The endpoint is the internal `s3.openshift-storage.svc` service, whose certificate is signed by the service CA used below. (The external `s3` route presents the ingress certificate instead.) Do not print the keys.
 +
 [source,bash]
@@ -118,6 +138,27 @@ $ oc create secret generic bucket-tls \
     --from-file=ca.crt=/tmp/odf-ca/service-ca.crt \
     -n open-cluster-management-observability
 ----
+endif::[]
+ifeval::["{storage}" == "lvms"]
+. Set the external S3 bucket name, endpoint and credentials. Do not print the keys.
++
+[source,bash]
+----
+$ BUCKET_NAME=<bucket-name>
+$ BUCKET_HOST=<s3-endpoint>:<port>
+$ AWS_ACCESS_KEY_ID=<access-key>
+$ AWS_SECRET_ACCESS_KEY=<secret-key>
+----
+
+. Create the TLS secret from the CA certificate of the external S3 endpoint.
++
+[source,bash]
+----
+$ oc create secret generic bucket-tls \
+    --from-file=ca.crt=<s3-ca.crt> \
+    -n open-cluster-management-observability
+----
+endif::[]
 
 . Create the Thanos object storage secret. The CA file path matches `tlsSecretMountPath` on the `MultiClusterObservability` resource.
 +
@@ -147,7 +188,10 @@ EOF
 $ oc apply -f thanos-object-storage.yaml
 ----
 
-. Create the `MultiClusterObservability` resource. The toleration lets the pods run on nodes tainted `node-role.kubernetes.io/hub`. The `nodeSelector` places them on hub nodes.
+. Create the `MultiClusterObservability` resource.
+ifdef::hub_nodes[]
+The toleration lets the pods run on nodes tainted `node-role.kubernetes.io/hub`. The `nodeSelector` places them on hub nodes.
+endif::hub_nodes[]
 +
 [source,yaml]
 ----
@@ -158,12 +202,14 @@ kind: MultiClusterObservability
 metadata:
   name: observability
 spec:
+ifdef::hub_nodes[]
   tolerations:
   - key: node-role.kubernetes.io/hub
     operator: Exists
     effect: NoSchedule
   nodeSelector:
     node-role.kubernetes.io/hub: ""
+endif::hub_nodes[]
   observabilityAddonSpec: {}
   storageConfig:
     metricObjectStorage:

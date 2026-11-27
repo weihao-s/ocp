@@ -4,9 +4,9 @@
 === Overview
 By configuring an egress IP address for a project, all outgoing external connections from the specified project will share the same, fixed source IP address. External resources can recognize traffic from a particular project based on the egress IP address. An egress IP address assigned to a project is different from the egress router, which is used to send traffic to specific destinations.
 
-Egress IP addresses are implemented as additional IP addresses on the primary network interface of the node and must be in the same subnet as the node’s primary IP address.
+Egress IP addresses are implemented as additional IP addresses on the primary network interface of the node and must be in the same subnet as the node’s primary IP address. With OVNKubernetes, an egress IP can also be assigned on a secondary interface of the node, in which case it must be in the same subnet as that secondary interface.
 
-IMPORTANT: Environment should have Egress IP nodes which belongs to another subnet/VLAN, different from the primary subnet where all other cluster nodes are running.
+IMPORTANT: If the environment requires Egress IPs from another subnet/VLAN, different from the primary subnet where all other cluster nodes are running, the Egress IP nodes should have a secondary interface in that subnet/VLAN.
 
 NOTE: Current OpenShift Container Platform clusters use **OVNKubernetes**. The OpenShiftSDN `hostsubnet` / `netnamespace` method below is only for legacy clusters still on SDN.
 
@@ -34,6 +34,12 @@ To ensure that egress IP addresses are widely distributed across nodes in the cl
 $ oc label nodes <node_name> k8s.ovn.org/egress-assignable=""
 ----
 
+Label the project so that it matches the `namespaceSelector` of the `EgressIP` object.
+[source,bash]
+----
+$ oc label namespace <project> env=prod
+----
+
 Create the `EgressIP` object.
 [source,yaml]
 ----
@@ -51,11 +57,11 @@ spec:
     matchLabels:
       env: prod
 ----
-+
+
 [source,bash]
 ----
 $ oc apply -f egressip-project.yaml
-egressips.k8s.ovn.org/egressip-project created
+egressip.k8s.ovn.org/egressip-project created
 
 $ oc get egressip
 ----
@@ -82,7 +88,7 @@ $ oc patch hostsubnet node2 --type=merge -p '{"egressCIDRs": ["192.168.1.0/24"]}
 Patch the `netnamespace` object to your namespace.
 [source,bash]
 ----
-$ oc patch netnamespace project --type=merge -p '{"egressIPs": ["192.168.1.100", "192.168.1.101"]}'
+$ oc patch netnamespace <project> --type=merge -p '{"egressIPs": ["192.168.1.100", "192.168.1.101"]}'
 $ oc get netnamespaces <project>
 ----
 
@@ -145,6 +151,6 @@ $ oc apply -f egressip-project.yaml
 For OpenShiftSDN (legacy):
 [source,bash]
 ----
-$ oc patch netnamespace project --type=merge -p '{"egressIPs": []}'
-$ oc patch netnamespace project --type=merge -p '{"egressIPs": ["192.168.1.100", "192.168.1.101"]}'
+$ oc patch netnamespace <project> --type=merge -p '{"egressIPs": []}'
+$ oc patch netnamespace <project> --type=merge -p '{"egressIPs": ["192.168.1.100", "192.168.1.101"]}'
 ----

@@ -13,7 +13,12 @@
 NOTE: This section covers the **Quay Operator** on OpenShift (enterprise Quay). For the disconnected mirror registry (`mirror-registry` / Project Quay), see the Pre-Installation mirror registry docs under Disconnected Installation.
 
 === Creating the Quay Registry
+ifdef::infra_nodes[]
 . For Red Hat Quay to run on infra nodes, you will need to create a new namespace (`quay-enterprise`) with taints & tolerations annotated.
+endif::infra_nodes[]
+ifndef::infra_nodes[]
+. Create a new namespace (`quay-enterprise`) for Red Hat Quay.
+endif::infra_nodes[]
 +
 [source,yaml]
 ----
@@ -23,12 +28,14 @@ kind: Project
 apiVersion: project.openshift.io/v1
 metadata:
   name: quay-enterprise
+ifdef::infra_nodes[]
   annotations:
     openshift.io/node-selector: 'node-role.kubernetes.io/infra='
     scheduler.alpha.kubernetes.io/defaultTolerations: >-
       [{"operator": "Exists", "effect": "NoSchedule", "key":
       "node-role.kubernetes.io/infra"}
       ]
+endif::infra_nodes[]
 ----
 +
 [source,bash]

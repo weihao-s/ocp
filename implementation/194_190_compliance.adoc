@@ -30,7 +30,12 @@ ocp4-cis-node-1-7          9m14s   1.7.0
 ----
 
 === Running Compliance Scans
+ifeval::["{storage}" == "odf"]
 ODF CephFS CSI will be used to provision PVCs for compliance scans. The `ScanSetting` below sets `rawResultStorage.storageClassName` to `ocs-storagecluster-cephfs`, so the default StorageClass does not need to change.
+endif::[]
+ifeval::["{storage}" == "lvms"]
+LVM Storage will be used to provision PVCs for compliance scans. The `ScanSetting` below sets `rawResultStorage.storageClassName` to `lvms-csi` with `ReadWriteOnce` access, as LVMS does not support `ReadWriteMany`.
+endif::[]
 
 . To run Compliance scans using the `ocp4-cis` and `ocp4-cis-node` profiles, create the `ScanSetting` and `ScanSettingBinding` objects below.
 +
@@ -45,11 +50,21 @@ metadata:
   namespace: openshift-compliance
 showNotApplicable: false
 rawResultStorage:
+ifeval::["{storage}" == "odf"]
   storageClassName: ocs-storagecluster-cephfs
+endif::[]
+ifeval::["{storage}" == "lvms"]
+  storageClassName: lvms-csi
+endif::[]
   nodeSelector:
     node-role.kubernetes.io/worker: ''
   pvAccessModes:
+ifeval::["{storage}" == "odf"]
     - ReadWriteMany
+endif::[]
+ifeval::["{storage}" == "lvms"]
+    - ReadWriteOnce
+endif::[]
   rotation: 3
   size: 5Gi
   tolerations:
@@ -136,7 +151,6 @@ $ oc get compliancescan -n openshift-compliance
 
 $ oc get compliancescan
 NAME                     PHASE   RESULT
-ocp4-cis-excluding-scc   DONE    COMPLIANT
 ocp4-cis                 DONE    NON-COMPLIANT
 ocp4-cis-node-master     DONE    COMPLIANT
 ocp4-cis-node-worker     DONE    COMPLIANT
@@ -151,13 +165,21 @@ $ oc annotate compliancescans/ocp4-cis-node-worker -n openshift-compliance compl
 $ oc annotate compliancescans/ocp4-cis-node-master -n openshift-compliance compliance.openshift.io/rescan=
 $ oc annotate compliancescans/ocp4-cis -n openshift-compliance compliance.openshift.io/rescan=
 ----
++
+NOTE: After the `ScanSettingBinding` is switched to the `ocp4-cis-excluding-scc` TailoredProfile (see below), the scan is named `ocp4-cis-excluding-scc`. Annotate `compliancescans/ocp4-cis-excluding-scc` instead of `compliancescans/ocp4-cis`.
 
 === Retrieve Compliance Scan Reports
 The Compliance Operator generates and stores raw results in `PersistentVolumes`.
 
 . To retrieve these results, a helper pod must be deployed to mount the compliance scan `PersistentVolumes`, allowing for direct access to the data.
 +
-[source,yaml]
+NOTE: The `cis-scan-volume` PVC is named after the scan. Use `claimName: ocp4-cis` before the `ScanSettingBinding` is switched to the TailoredProfile, and `claimName: ocp4-cis-excluding-scc` after. The helper pod image `ubi8/ubi:latest` must be mirrored to the mirror registry (it is listed under `additionalImages` in the mirroring `ImageSetConfiguration`).
+ifeval::["{storage}" == "lvms"]
++
+NOTE: LVMS volumes are node-local. If the three PVCs are bound on different nodes, deploy one helper pod per PVC.
+endif::[]
++
+[source,yaml,subs="attributes+"]
 ----
 $ vi scan-result-pod.yaml
 
@@ -202,7 +224,7 @@ spec:
             - name: worker-scan-volume
               mountPath: /worker-scan-results
           terminationMessagePolicy: File
-          image: registry.redhat.io/ubi8/ubi:latest
+          image: {ocp_mirror_registry_server}:{ocp_mirror_registry_port}/ubi8/ubi:latest
           args:
             - '2000'
       restartPolicy: Always
@@ -214,7 +236,7 @@ spec:
 [source,bash]
 ----
 $ oc apply -f scan-result-pod.yaml
-deployment/scan-result created
+deployment.apps/scan-result created
 ----
 
 . Copy the reports from the helper pod to your local directory.
@@ -283,6 +305,7 @@ spec:
       - TLS_AES_256_GCM_SHA384
       - TLS_CHACHA20_POLY1305_SHA256
 ----
++
 [source,bash]
 ----
 $ oc patch ingresscontroller default -n openshift-ingress-operator --type=merge --patch-file ingress-tls-patch.yaml

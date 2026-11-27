@@ -47,12 +47,12 @@ $ sudo lvextend -l +100%FREE -r /dev/vg_registry/lv_registry
 
 ### Move the mirror registry storage to a new PV
 ```
-# Back up /var/lib/containers
-$ sudo cp -a /var/lib/containers/ <BACKUP_LOCATION>
-
 # Stop the Quay pod
 $ sudo systemctl stop quay-pod
 $ sudo systemctl status quay-pod
+
+# Back up /var/lib/containers
+$ sudo cp -a /var/lib/containers/. <BACKUP_LOCATION>
 ```
 ```
 # Create the new PV
@@ -65,8 +65,11 @@ $ sudo mkfs.xfs /dev/prod/mirror-registry
 ```
 # Mount the new PV and restore the data
 $ sudo mount /dev/prod/mirror-registry /var/lib/containers/storage
+$ sudo cp -a <BACKUP_LOCATION>/. /var/lib/containers/
 $ sudo restorecon -R -v /var/lib/containers
-$ sudo cp -a <BACKUP_LOCATION> /var/lib/containers/
+
+# Start the Quay pod
+$ sudo systemctl start quay-pod
 ```
 Add the new mount to `/etc/fstab` so it persists across reboots.
 
@@ -162,7 +165,7 @@ export HISTFILESIZE=999999999
 shopt -s histappend
 alias l='ls -lah'
 alias vi='vim'
-alias mycluster="oc login -u ocpadmin https://api.ocp.labexample.com:6443"
+alias mycluster="oc login -u ocpadmin https://api.<cluster>.example.com:6443"
 
 $ source ~/.bashrc # to refresh
 ```

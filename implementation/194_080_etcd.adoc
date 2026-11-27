@@ -115,7 +115,7 @@ $ oc adm policy add-scc-to-user privileged -z ocp-etcd-backup-sa -n ocp-etcd-bac
 clusterrole.rbac.authorization.k8s.io/system:openshift:scc:privileged added: "ocp-etcd-backup-sa"
 ----
 
-. Create a `CronJob` to automate the etcd backup process everyday at `02:00AM (GMT +8)`.
+. Create a `CronJob` to automate the etcd backup process everyday at `02:00` local time.
 +
 [IMPORTANT]
 ====
@@ -138,7 +138,8 @@ metadata:
   labels:
     app: openshift-backup
 spec:
-  schedule: "0 18 * * *"
+  schedule: "0 2 * * *"
+  timeZone: <TZ>
   concurrencyPolicy: Forbid
   successfulJobsHistoryLimit: 5
   failedJobsHistoryLimit: 5
@@ -170,6 +171,8 @@ spec:
                   chroot /host find /root/backup/etcd/ -type f -mtime +7 -delete && \
                   chroot /host umount /root/backup"
 ----
++
+NOTE: Replace `<TZ>` with the IANA time zone name of the site, for example `Etc/UTC`. Without `timeZone`, the `schedule` is evaluated in UTC.
 +
 NOTE: Backups are written to the `etcd` subdirectory of the NFS share, and backups older than 7 days are deleted. Adjust `-mtime +7` to your retention policy. The share is unmounted after each run.
 +

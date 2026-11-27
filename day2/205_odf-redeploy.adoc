@@ -12,14 +12,38 @@
 ** `drivers`
 * *Delete the namespace:* Once the resources are cleared, remove the ODF namespace.
 
-=== 2. Clean the Disks
+=== 2. Clean Up the Local Storage Operator (if ODF uses LSO)
+* *Delete the LSO resources:* Delete the `LocalVolumeSet` and `LocalVolumeDiscovery` in the `openshift-local-storage` namespace.
++
+[source,bash]
+----
+$ oc get localvolumeset,localvolumediscovery -n openshift-local-storage
+$ oc delete localvolumeset <localvolumeset-name> -n openshift-local-storage
+$ oc delete localvolumediscovery auto-discover-devices -n openshift-local-storage
+----
+* *Delete the released local PVs and the LSO StorageClass:*
++
+[source,bash]
+----
+$ oc get pv | grep <storageclass>
+$ oc delete pv <pv-name>
+$ oc delete storageclass <storageclass>
+----
+* *Remove the symlink directory:* On each storage node, remove `/mnt/local-storage/<storageclass>`.
++
+[source,bash]
+----
+$ oc debug node/<storage-node> -- chroot /host rm -rf /mnt/local-storage/<storageclass>
+----
+
+=== 3. Clean the Disks
 * *Best practice:* The safest approach is to physically remove and re-add the disks.
 * *Alternative cleanup:* If removing the disks is not possible, execute the following commands on the nodes:
 ** `wipefs`
 ** `sgdisk --zap-all` (or your preferred disk zapping utility)
 ** `dd if=/dev/zero ...` _(Note: This is an extreme measure and usually unnecessary)._
 
-=== 3. Clear Residual Files from ODF Nodes
+=== 4. Clear Residual Files from ODF Nodes
 * *Remove directories:* Delete the following directories to prevent installation conflicts:
 ** `/var/lib/rook`
 ** `/var/lib/cephcsi`

@@ -5,6 +5,7 @@ OpenShiftSDN is not supported starting from OpenShift Container Platform 4.17. T
 Migrating to the OVNKubernetes network plugin by using the limited live migration method is a multiple step process that requires users to check the behaviour of egress IP resources, egress firewall resources and multicast enabled namespaces. Administrators must also review any network policies in their deployment and remove egress router resources before initiating the limited live migration process.
 
 As part of the migration, below functionality will be interrupted during the procedure:
+
 * EgressIP functionality is disabled during a limited live migration
 * Multicast functionality is disabled during a limited live migration
 * EgressNetworkPolicy will remain functional during the limited live migration
@@ -43,9 +44,9 @@ $ oc get pods --all-namespaces -o json | jq '.items[] | select(.metadata.annotat
 $ oc get subs -A | grep -i nmstate
 
 $ oc get nncp -A
-$ oc delete nncp <nncp_manifest_filename>
+$ oc delete nncp <nncp-name>
 ----
-
++
 IMPORTANT: Remove any of the resources, if they are found in step 1-4.
 
 . Take a backup of egress IPs addresses.
@@ -79,6 +80,7 @@ $ watch -n1 'oc get network.config/cluster -o json | jq ".status.conditions[] | 
 ----
 
 Below activities will happen as part of the migration:
+
 . `openshift-ovn-kubernetes` project is created, `ovnkube-node` DaemonSet and `ovnkube-control-plane` is deployed.
 . `openshift-sdn` DaemonSets will be restarted.
 . MTU update MachineConfig is applied, and nodes will reboot as part of MCP rollout. (Check `network.config` for MTU value update)
@@ -95,7 +97,7 @@ $ oc get egressip
 ----
 
 . Test egress connectivity from application pod.
-See <<day2-egressip,EgressIP>>.
+See xref:202_egressip.adoc#day2-egressip[EgressIP].
 
 . Once verified that migration is successful, apply below changes.
 +

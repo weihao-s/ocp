@@ -411,38 +411,43 @@ $ oc-mirror -c imageset-config.yaml \
   docker://{ocp_mirror_registry_server}:{ocp_mirror_registry_port} --v2
 ...
 202X/01/01 00:00:00 [INFO] : === Results ===
-202X/01/01 00:00:00 [INFO] : ✓ 101 / 101 operator images mirrored successfully
+202X/01/01 00:00:00 [INFO] : ✓ 191 / 191 release images mirrored successfully
+202X/01/01 00:00:00 [INFO] : ✓ 210 / 210 operator images mirrored successfully
+202X/01/01 00:00:00 [INFO] : ✓ 10 / 10 additional images mirrored successfully
 202X/01/01 00:00:00 [INFO] : Generating IDMS file...
 202X/01/01 00:00:00 [INFO] : working-dir/cluster-resources/idms-oc-mirror.yaml file created
 202X/01/01 00:00:00 [INFO] : Generating ITMS file...
 202X/01/01 00:00:00 [INFO] : working-dir/cluster-resources/itms-oc-mirror.yaml file created
 202X/01/01 00:00:00 [INFO] : Generating CatalogSource file...
-202X/01/01 00:00:00 [INFO] : working-dir/cluster-resources/cs-certified-operator-index-v{ocp_version_dash_format}.yaml file created
 202X/01/01 00:00:00 [INFO] : working-dir/cluster-resources/cs-redhat-operator-index-v{ocp_version_dash_format}.yaml file created
 202X/01/01 00:00:00 [INFO] : Generating ClusterCatalog file...
-202X/01/01 00:00:00 [INFO] : working-dir/cluster-resources/cc-certified-operator-index-v{ocp_version_dash_format}.yaml file created
 202X/01/01 00:00:00 [INFO] : working-dir/cluster-resources/cc-redhat-operator-index-v{ocp_version_dash_format}.yaml file created
 202X/01/01 00:00:00 [INFO] : mirror time : 2m41.243366578s
 202X/01/01 00:00:00 [INFO] : Goodbye, thank you for using oc-mirror
 ----
 
 ifdef::registry_ha[]
-. For a high availability mirror registry, each node stores its own copy of the images. Upload the same archive to each mirror registry node by using the node hostname.
+. For a high availability mirror registry, each node stores its own copy of the images. The upload above went through the VIP, so it only landed on the node that holds the VIP (normally `{ocp_mirror_registry_node1}`). Upload the same archive to the other node by using its node hostname.
++
+`~/.docker/config.json` only has credentials for `{ocp_mirror_registry_server}:{ocp_mirror_registry_port}`, so first add an `auths` entry for the node hostname with `podman login`. oc-mirror also rewrites `working-dir/cluster-resources` with the destination hostname, so keep a copy of the `cluster-resources` from the VIP run and restore it afterwards.
 +
 [source,bash,subs="attributes+"]
 ----
-$ oc-mirror -c imageset-config.yaml \
-  --from file://<output-dir> \
-  --cache-dir {ocp_mirror_registry_dir}/cache \
-  docker://{ocp_mirror_registry_node1}:{ocp_mirror_registry_port} --v2
+$ cp -r <output-dir>/working-dir/cluster-resources ~/cluster-resources-vip
+
+$ podman login --authfile ~/.docker/config.json \
+  -u admin {ocp_mirror_registry_node2}:{ocp_mirror_registry_port}
 
 $ oc-mirror -c imageset-config.yaml \
   --from file://<output-dir> \
   --cache-dir {ocp_mirror_registry_dir}/cache \
   docker://{ocp_mirror_registry_node2}:{ocp_mirror_registry_port} --v2
+
+$ rm -rf <output-dir>/working-dir/cluster-resources
+$ cp -r ~/cluster-resources-vip <output-dir>/working-dir/cluster-resources
 ----
 +
-NOTE: Run the command for `{ocp_mirror_registry_node2}` on the second mirror registry server, after transferring the archive to it. The generated `cluster-resources` manifests reference `{ocp_mirror_registry_server}`, which is served by the VIP.
+NOTE: If `{ocp_mirror_registry_node2}` held the VIP during the first upload, run the commands against `{ocp_mirror_registry_node1}` instead. Only use the `cluster-resources` from the VIP run, as those manifests reference `{ocp_mirror_registry_server}`; the node run references the node hostname.
 endif::[]
 
 . Upon successful mirroring, a `working-dir` directory is generated in the `<output-dir>` directory.

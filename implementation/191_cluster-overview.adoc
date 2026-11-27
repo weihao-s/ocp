@@ -18,7 +18,12 @@
 |None
 
 |Installation Method
+ifeval::["{install_method}" == "abi"]
 |Agent-Based Installer (ABI)
+endif::[]
+ifeval::["{install_method}" == "upi"]
+|User-Provisioned Infrastructure (UPI)
+endif::[]
 
 |Connected/Disconnected
 |Disconnected
@@ -36,10 +41,10 @@
 |172.30.0.0/16
 
 |DNS
-|#TODO#
+|{ocp_dns_server}
 
 |NTP
-|#TODO#
+|{ocp_ntp_server}
 
 |===
 
@@ -69,7 +74,7 @@
 
 |{ocp_mirror_registry_node1}
 |VM
-|#TODO#
+|{ocp_mirror_registry_node1_ip}
 |Mirror Registry
 |4
 |8GB
@@ -79,7 +84,7 @@
 ifdef::registry_ha[]
 |{ocp_mirror_registry_node2}
 |VM
-|#TODO#
+|{ocp_mirror_registry_node2_ip}
 |Mirror Registry
 |4
 |8GB
@@ -87,18 +92,18 @@ ifdef::registry_ha[]
 |RHEL9
 endif::[]
 
-|nginx-dp1.{ocp_name}.{ocp_domain}
+|{ocp_lb_node1}
 |VM
-|#TODO#
+|{ocp_lb_node1_ip}
 |Load Balancer
 |4
 |8GB
 |100GB
 |RHEL9
 
-|nginx-dp2.{ocp_name}.{ocp_domain}
+|{ocp_lb_node2}
 |VM
-|#TODO#
+|{ocp_lb_node2_ip}
 |Load Balancer
 |4
 |8GB
@@ -111,8 +116,10 @@ endif::[]
 |===
 |Hostname | FQDN | Virtual IP | Backend IPs
 
-|Mirror Registry  | {ocp_mirror_registry_server} | #TODO# | {ocp_mirror_registry_node1}, {ocp_mirror_registry_node2}
-|Load Balancer    | {ocp_lb_host} | #TODO# | nginx-dp1.{ocp_name}.{ocp_domain}, nginx-dp2.{ocp_name}.{ocp_domain}
+ifdef::registry_ha[]
+|Mirror Registry  | {ocp_mirror_registry_server} | {ocp_mirror_registry_vip} | {ocp_mirror_registry_node1}, {ocp_mirror_registry_node2}
+endif::[]
+|Load Balancer    | {ocp_lb_host} | {ocp_lb_vip} | {ocp_lb_node1}, {ocp_lb_node2}
 |===
 
 *Cluster Nodes*
@@ -122,7 +129,7 @@ endif::[]
 
 |node1.{ocp_name}.{ocp_domain}
 |#TODO#
-|#TODO#
+|{ocp_node1_ip}
 |Master + Worker
 |2 x 28
 |1024GB
@@ -137,7 +144,7 @@ endif::[]
 
 |node2.{ocp_name}.{ocp_domain}
 |#TODO#
-|#TODO#
+|{ocp_node2_ip}
 |Master + Worker
 |2 x 28
 |1024GB
@@ -152,7 +159,7 @@ endif::[]
 
 |node3.{ocp_name}.{ocp_domain}
 |#TODO#
-|#TODO#
+|{ocp_node3_ip}
 |Master + Worker
 |2 x 28
 |1024GB
@@ -164,9 +171,21 @@ endif::[]
 
 1 x 480GB RI SATA (SSD)
 |RHCOS
+
+ifeval::["{install_method}" == "upi"]
+|bootstrap.{ocp_name}.{ocp_domain}
+|VM
+|{ocp_bootstrap_ip}
+|Bootstrap (temporary)
+|4
+|16GB
+|100GB
+|RHCOS
+endif::[]
 |===
 
 *Storage Providers*
+ifeval::["{storage}" == "odf"]
 [cols="1,4",options="header"]
 |===
 |Storage Type | Container Storage Interface (CSI)
@@ -175,3 +194,13 @@ endif::[]
 |Filesystem  | Ceph File System (CephFS)
 |Object (S3) | Multicloud Object Gateway (NooBaa) / Ceph Object Gateway (RGW)
 |===
+endif::[]
+ifeval::["{storage}" == "lvms"]
+[cols="1,4",options="header"]
+|===
+|Storage Type | Container Storage Interface (CSI)
+
+|Block       | LVM Storage (LVMS) / TopoLVM, storage class `lvms-csi` (RWO)
+|Filesystem  | LVM Storage (LVMS) / TopoLVM, storage class `lvms-csi` (RWO)
+|===
+endif::[]

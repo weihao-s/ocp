@@ -1,7 +1,12 @@
 == Monitoring
 
 === Cluster Monitoring Configurations
+ifdef::infra_nodes[]
 . To configure the monitoring stack to run on infra nodes and utilize the newly created local storage, create the `cluster-monitoring-config` ConfigMap with the following settings.
+endif::[]
+ifndef::infra_nodes[]
+. To configure the monitoring stack to utilize the newly created local storage, create the `cluster-monitoring-config` ConfigMap with the following settings.
+endif::[]
 +
 NOTE: Replace `<STORAGECLASS>` with a block StorageClass, for example `ocs-storagecluster-ceph-rbd` (ODF) or `lvms-csi` (LVMS).
 +
@@ -17,6 +22,7 @@ metadata:
 data:
   config.yaml: |
     enableUserWorkload: true
+ifdef::infra_nodes[]
     prometheusOperator:
       tolerations:
       - key: "node-role.kubernetes.io/infra"
@@ -24,6 +30,7 @@ data:
         effect: "NoSchedule"
       nodeSelector:
         node-role.kubernetes.io/infra: ""
+endif::[]
     prometheusK8s:
       volumeClaimTemplate:
         spec:
@@ -33,12 +40,14 @@ data:
               storage: 500Gi
       retention: 15d
       retentionSize: 450GB
+ifdef::infra_nodes[]
       tolerations:
       - key: "node-role.kubernetes.io/infra"
         operator: "Exists"
         effect: "NoSchedule"
       nodeSelector:
         node-role.kubernetes.io/infra: ""
+endif::[]
     alertmanagerMain:
       volumeClaimTemplate:
         spec:
@@ -46,6 +55,7 @@ data:
           resources:
             requests:
               storage: 10Gi
+ifdef::infra_nodes[]
       tolerations:
       - key: "node-role.kubernetes.io/infra"
         operator: "Exists"
@@ -87,6 +97,7 @@ data:
         effect: "NoSchedule"
       nodeSelector:
         node-role.kubernetes.io/infra: ""
+endif::[]
 ----
 +
 [source,bash]
@@ -95,7 +106,12 @@ $ oc apply -f cluster-monitoring-config.yaml
 configmap/cluster-monitoring-config created
 ----
 
+ifdef::infra_nodes[]
 . Verify that the monitoring pods are rescheduled onto the infra nodes and that the persistent volumes are bound.
+endif::[]
+ifndef::infra_nodes[]
+. Verify that the monitoring pods are running and that the persistent volumes are bound.
+endif::[]
 +
 [source,bash]
 ----

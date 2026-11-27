@@ -5,7 +5,7 @@ An external Layer 4 load balancer is required to manage traffic for the OpenShif
 
 [NOTE]
 ====
-While this guide focuses on **NGINX**, you may substitute it with any load balancing solution (e.g., F5 or NGINX) provided it supports **Layer 4 (TCP) Passthrough**. The load balancer must forward SSL traffic without termination to allow the cluster nodes to manage their own SSL handshakes.
+While this guide focuses on **NGINX**, you may substitute it with any load balancing solution (e.g., F5 or HAProxy) provided it supports **Layer 4 (TCP) Passthrough**. The load balancer must forward SSL traffic without termination to allow the cluster nodes to manage their own SSL handshakes.
 ====
 
 [IMPORTANT]
@@ -37,7 +37,7 @@ $ sudo semanage port -a -t http_port_t -p tcp 22623
 $ getsebool httpd_can_network_connect
 httpd_can_network_connect --> on
 
-$ semanage port -l | grep -E '^http_port_t'
+$ sudo semanage port -l | grep -E '^http_port_t'
 http_port_t                    tcp      6443, 22623, 80, 443, 488, 8008, 8009, 8443, 9000
 ----
 
@@ -53,7 +53,7 @@ $ sudo firewall-cmd --reload
 +
 [source,bash]
 ----
-$ cp /etc/nginx/nginx.conf /etc/nginx/nginx.conf-BAK
+$ sudo cp /etc/nginx/nginx.conf /etc/nginx/nginx.conf-BAK
 ----
 
 . Configure the `/etc/nginx/nginx.conf` file to match your cluster requirements.
@@ -62,7 +62,7 @@ IMPORTANT: If your environment uses segregated load balancers (e.g., splitting t
 +
 [source,bash,subs="attributes+"]
 ----
-$ vi /etc/nginx/nginx.conf
+$ sudo vi /etc/nginx/nginx.conf
 
 # Load stream module on RHEL
 load_module /usr/lib64/nginx/modules/ngx_stream_module.so;
@@ -80,12 +80,18 @@ events {
 # Layer 4 TCP Load Balancing
 stream {
     upstream ocp_api {
+ifeval::["{install_method}" == "upi"]
+        server {ocp_bootstrap_ip}:6443;
+endif::[]
         server {ocp_node1_ip}:6443;
         server {ocp_node2_ip}:6443;
         server {ocp_node3_ip}:6443;
     }
 
     upstream ocp_machine_config {
+ifeval::["{install_method}" == "upi"]
+        server {ocp_bootstrap_ip}:22623;
+endif::[]
         server {ocp_node1_ip}:22623;
         server {ocp_node2_ip}:22623;
         server {ocp_node3_ip}:22623;
@@ -140,7 +146,7 @@ stream {
 +
 [source,bash]
 ----
-$ nginx -t
+$ sudo nginx -t
 nginx: the configuration file /etc/nginx/nginx.conf syntax is ok
 nginx: configuration file /etc/nginx/nginx.conf test is successful
 ----

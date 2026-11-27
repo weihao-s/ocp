@@ -38,7 +38,7 @@ $ sudo firewall-cmd --reload
 +
 [source,bash]
 ----
-$ cp /etc/haproxy/haproxy.cfg /etc/haproxy/haproxy.cfg-bak
+$ sudo cp /etc/haproxy/haproxy.cfg /etc/haproxy/haproxy.cfg-bak
 ----
 
 . Configure the `/etc/haproxy/haproxy.cfg` file to match your cluster requirements. Refer to the example below.
@@ -47,7 +47,7 @@ IMPORTANT: If your environment uses segregated load balancers (e.g., splitting t
 +
 [source,bash,subs="attributes+"]
 ----
-$ vi /etc/haproxy/haproxy.cfg
+$ sudo vi /etc/haproxy/haproxy.cfg
 
 global
   log       127.0.0.1 local2
@@ -80,42 +80,50 @@ listen api-server-6443
   bind *:6443
   mode tcp
   balance source
-  server bootstrap bootstrap.{ocp_name}.{ocp_domain}:6443 check inter 1s
-  server master1 master1.{ocp_name}.{ocp_domain}:6443 check inter 1s
-  server master2 master2.{ocp_name}.{ocp_domain}:6443 check inter 1s
-  server master3 master3.{ocp_name}.{ocp_domain}:6443 check inter 1s
+ifeval::["{install_method}" == "upi"]
+  server bootstrap {ocp_bootstrap_ip}:6443 check inter 1s
+endif::[]
+  server node1 {ocp_node1_ip}:6443 check inter 1s
+  server node2 {ocp_node2_ip}:6443 check inter 1s
+  server node3 {ocp_node3_ip}:6443 check inter 1s
 
 listen machine-config-server-22623
   bind *:22623
   mode tcp
   balance source
-  server bootstrap bootstrap.{ocp_name}.{ocp_domain}:22623 check inter 1s
-  server master1 master1.{ocp_name}.{ocp_domain}:22623 check inter 1s
-  server master2 master2.{ocp_name}.{ocp_domain}:22623 check inter 1s
-  server master3 master3.{ocp_name}.{ocp_domain}:22623 check inter 1s
+ifeval::["{install_method}" == "upi"]
+  server bootstrap {ocp_bootstrap_ip}:22623 check inter 1s
+endif::[]
+  server node1 {ocp_node1_ip}:22623 check inter 1s
+  server node2 {ocp_node2_ip}:22623 check inter 1s
+  server node3 {ocp_node3_ip}:22623 check inter 1s
 
 listen ingress-router-443
   bind *:443
   mode tcp
   balance source
-  server worker1 worker1.{ocp_name}.{ocp_domain}:443 check inter 1s
-  server worker2 worker2.{ocp_name}.{ocp_domain}:443 check inter 1s
+  server node1 {ocp_node1_ip}:443 check inter 1s
+  server node2 {ocp_node2_ip}:443 check inter 1s
+  server node3 {ocp_node3_ip}:443 check inter 1s
 
 listen ingress-router-80
   bind *:80
   mode tcp
   balance source
-  server worker1 worker1.{ocp_name}.{ocp_domain}:80 check inter 1s
-  server worker2 worker2.{ocp_name}.{ocp_domain}:80 check inter 1s
+  server node1 {ocp_node1_ip}:80 check inter 1s
+  server node2 {ocp_node2_ip}:80 check inter 1s
+  server node3 {ocp_node3_ip}:80 check inter 1s
 ----
 +
-NOTE: The `bootstrap` entries apply to User-Provisioned Infrastructure (UPI) only. Remove them after the bootstrap process completes. Replace the `master` and `worker` host names with the nodes listed in the Cluster Overview.
+ifeval::["{install_method}" == "upi"]
+NOTE: The `bootstrap` entries apply to User-Provisioned Infrastructure (UPI) only. Remove them after the bootstrap process completes.
+endif::[]
 
 . Check for any syntax errors in the configuration file.
 +
 [source,bash]
 ----
-$ haproxy -c -f /etc/haproxy/haproxy.cfg
+$ sudo haproxy -c -f /etc/haproxy/haproxy.cfg
 Configuration file is valid
 ----
 

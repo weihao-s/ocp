@@ -63,12 +63,14 @@ $ oc project openshift-etcd
 $ oc get pods -owide
 $ oc rsh <etcd-pod>
 
-$ etcdctl endpoint status
-$ etcdctl endpoint health
-$ etcdctl endpoint health -w table
+$ etcdctl endpoint status --cluster -w table
+$ etcdctl endpoint health --cluster
+$ etcdctl endpoint health --cluster -w table
 $ etcdctl member list
 $ date
 ----
++
+NOTE: Only if the etcd backup CronJob (194_080) is deployed.
 +
 [source,bash]
 ----
@@ -82,14 +84,14 @@ $ oc logs <etcd-backup-job-pod>
 $ oc debug node/<master-node>
 sh-4.4# chroot /host
 sh-5.1# /usr/local/bin/cluster-backup.sh /home/core/assets/backup
-sh-5.1# scp /home/core/assets/backup/* ocpadmin@bastion.labocp.example.com:/home/ocpadmin
+sh-5.1# scp /home/core/assets/backup/* <user>@<bastion-host>:~/
 ----
 
 . Check `KubeAPIServer` cert expiry.
 +
 [source,bash]
 ----
-$ oc get cm -n openshift-kube-apiserver-operator kube-apiserver-to-kubelet-client-ca -ojsonpath='{.data.ca.bundle\.crt}'| openssl x509 -in - -text -noout | egrep -A4 issuer
+$ oc get cm -n openshift-kube-apiserver-operator kube-apiserver-to-kubelet-client-ca -ojsonpath='{.data.ca-bundle\.crt}'| openssl x509 -in - -text -noout | egrep -A4 issuer
 ----
 
 . Backup Istio information (if present).
@@ -115,22 +117,24 @@ done;
 Once the pre-flight checks have been verified, apply the new IDMS/ITMS and CatalogSources. Operators will automatically upgrade if Approval Strategy is Automatic.
 
 For operators that do not upgrade automatically:
+
 * Check if new upgrade channel is being selected.
 * Verify that install plan is set to "Automatic".
-+
-[source,bash,subs="attributes+"]
+
+[source,bash]
 ----
 # Apply IDMS/ITMS first before CatalogSource (oc-mirror v2 cluster-resources)
+# <version-dash> is the OCP version with a dash, e.g. 4-21
 $ oc apply -f idms-oc-mirror.yaml
 $ oc apply -f itms-oc-mirror.yaml
-$ oc apply -f cs-redhat-operator-index-v{ocp_version_dash_format}.yaml
-$ oc apply -f cs-certified-operator-index-v{ocp_version_dash_format}.yaml
-$ oc apply -f cc-redhat-operator-index-v{ocp_version_dash_format}.yaml
-$ oc apply -f cc-certified-operator-index-v{ocp_version_dash_format}.yaml
+$ oc apply -f cs-redhat-operator-index-v<version-dash>.yaml
+$ oc apply -f cs-certified-operator-index-v<version-dash>.yaml
+$ oc apply -f cc-redhat-operator-index-v<version-dash>.yaml
+$ oc apply -f cc-certified-operator-index-v<version-dash>.yaml
 ----
 
 ==== Cluster Upgrade Manifests
-[source,bash,subs="attributes+"]
+[source,bash]
 ----
 # Apply signature ConfigMap before initiating upgrade (required for disconnected upgrades).
 $ oc apply -f signature-configmap.yaml
@@ -143,7 +147,7 @@ $ oc -n openshift-config patch cm admin-acks --patch '{"data":{"ack-4.13-kube-1.
 
 # Perform upgrade using the release image digest from the mirrored payload
 $ oc adm upgrade --allow-explicit-upgrade --to-image \
-{ocp_mirror_registry_server}:8443/openshift/release-images@sha256:<XXX>
+<mirror-registry>:<port>/openshift/release-images@sha256:<XXX>
 ----
 
 NOTE: On OpenShift Container Platform 4.21+, prefer mirroring with oc-mirror plugin v2 so that release image Sigstore signatures are included. If signatures are missing, CVO pods may fail after upgrade.

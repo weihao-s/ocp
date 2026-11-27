@@ -29,7 +29,7 @@ CN = {ocp_mirror_registry_server}
 
 [v3_req]
 basicConstraints = CA:TRUE
-keyUsage = nonRepudiation, digitalSignature, keyEncipherment
+keyUsage = nonRepudiation, digitalSignature, keyEncipherment, keyCertSign
 subjectAltName = @alt_names
 
 [alt_names]
@@ -108,14 +108,14 @@ mirror-registry
 ----
 $ ./mirror-registry install \
   --quayHostname {ocp_mirror_registry_server}:{ocp_mirror_registry_port} \
-  --quayRoot {ocp_mirror_registry_dir} \
+  --quayRoot {ocp_mirror_registry_dir}/quay \
   --initUser admin \
   --initPassword password \
   --sslCert ~/ssl.crt \
   --sslKey ~/ssl.key
 
 ...
-INFO[202X-01-01 00:00:00] Quay installed successfully, config data is stored in {ocp_mirror_registry_dir}
+INFO[202X-01-01 00:00:00] Quay installed successfully, config data is stored in {ocp_mirror_registry_dir}/quay
 INFO[202X-01-01 00:00:00] Quay is available at https://{ocp_mirror_registry_server}:{ocp_mirror_registry_port} with credentials (admin, password)
 ----
 +

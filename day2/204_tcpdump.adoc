@@ -1,7 +1,7 @@
 == TCPDump
 
 === Worker Node
-Run these from an `oc debug node/<node>` session after `chroot /host` as needed.
+Run these from an `oc debug node/<node>` shell without running `chroot /host` first, as `tcpdump` comes from the debug image. The commands call `chroot /host` where needed, and `/host/tmp/` is `/tmp/` on the node.
 [source,bash]
 ----
 NAME=my-app-pod
@@ -40,13 +40,13 @@ nsenter $nsenter_parameters -- tcpdump -nn -i ${INTERFACE} -w /host/tmp/${HOSTNA
 [source,bash]
 ----
 # src -> Source
-tcpdump -nn -i ${INTERFACE} -w /host/tmp/${HOSTNAME}_$(date +\%d_%m_%Y-%H_%M_%S-%Z).pcap 'src <IP> or src <IP>'
+tcpdump -nn -i ${INTERFACE} -w /tmp/${HOSTNAME}_$(date +\%d_%m_%Y-%H_%M_%S-%Z).pcap 'src <IP> or src <IP>'
 
 # dst -> Destination
-tcpdump -nn -i ${INTERFACE} -w /host/tmp/${HOSTNAME}_$(date +\%d_%m_%Y-%H_%M_%S-%Z).pcap 'dst <IP> or dst <IP>'
+tcpdump -nn -i ${INTERFACE} -w /tmp/${HOSTNAME}_$(date +\%d_%m_%Y-%H_%M_%S-%Z).pcap 'dst <IP> or dst <IP>'
 
 # Example
-tcpdump -nn -i ens224 -w /host/tmp/${HOSTNAME}_$(date +\%d_%m_%Y-%H_%M_%S-%Z).pcap 'src 192.168.1.100 or src 192.168.1.101'
+tcpdump -nn -i ens224 -w /tmp/${HOSTNAME}_$(date +\%d_%m_%Y-%H_%M_%S-%Z).pcap 'src 192.168.1.100 or src 192.168.1.101'
 ----
 
 === Concurrent connection count from IP source

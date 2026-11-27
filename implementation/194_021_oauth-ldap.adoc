@@ -174,34 +174,24 @@ metadata:
   name: ldap-group-syncer
   namespace: ldap-sync
 data:
-  sync.yaml: |                                 
+  sync.yaml: |
     kind: LDAPSyncConfig
     apiVersion: v1
     url: ldaps://ldaps.example.com:636
     insecure: false
-    bindDN: cn=admin,dc=example,dc=com         
+    bindDN: CN=<bind-user>,OU=<service-accounts-ou>,DC=example,DC=com
     bindPassword:
       file: "/etc/secrets/bindPassword"
     ca: /etc/ldap-ca/ca.crt
-    rfc2307:                                   
-      groupsQuery:
-        baseDN: "ou=groups,dc=example,dc=com"  
-        scope: sub
-        filter: "(objectClass=groupOfMembers)"
-        derefAliases: never
-        pageSize: 0
-      groupUIDAttribute: dn
-      groupNameAttributes: [ cn ]
-      groupMembershipAttributes: [ member ]
+    activeDirectory:
       usersQuery:
-        baseDN: "ou=users,dc=example,dc=com"   
+        baseDN: "OU=<users-ou>,DC=example,DC=com"
         scope: sub
         derefAliases: never
+        filter: "(objectClass=person)"
         pageSize: 0
-      userUIDAttribute: dn
-      userNameAttributes: [ uid ]
-      tolerateMemberNotFoundErrors: false
-      tolerateMemberOutOfScopeErrors: false
+      userNameAttributes: [ sAMAccountName ]
+      groupMembershipAttributes: [ memberOf ]
 ----
 +
 [source,bash]

@@ -35,15 +35,24 @@ The following DNS records must be present in your environment before starting th
 |===
 | Node | Forward Record | Reverse Record | Target
 
+ifeval::["{install_method}" == "upi"]
+| Bootstrap
+| A/AAAA or CNAME
+| PTR
+| Bootstrap Node IP (`{ocp_bootstrap_ip}`), temporary
+endif::[]
+
 | Master 
 | A/AAAA or CNAME
 | PTR
-| Master Node IPs (one per node)
+| Master Node IPs (one per node: `{ocp_node1_ip}`, `{ocp_node2_ip}`, `{ocp_node3_ip}`)
 
+ifdef::infra_nodes[]
 | Worker
 | A/AAAA or CNAME
 | PTR
 | Worker Node IPs (one per node)
+endif::[]
 |===
 +
 [IMPORTANT]
@@ -65,17 +74,26 @@ Reverse records are critical because Red Hat Enterprise Linux CoreOS (RHCOS) use
 
 | Mirror Registry
 | `{ocp_mirror_registry_server}`
-| Mirror registry IP (or VIP when using an HA mirror registry)
+ifdef::registry_ha[]
+| Mirror registry VIP (`{ocp_mirror_registry_vip}`)
+endif::[]
+ifndef::registry_ha[]
+| Mirror registry IP
+endif::[]
 
 ifdef::registry_ha[]
 | Mirror Registry nodes
 | `{ocp_mirror_registry_node1}`, `{ocp_mirror_registry_node2}`
-| Mirror registry node IPs (one per node)
+| Mirror registry node IPs (`{ocp_mirror_registry_node1_ip}`, `{ocp_mirror_registry_node2_ip}`)
 endif::[]
 
 | Load Balancer
 | `{ocp_lb_host}`
-| Load balancer IP (or VIP)
+| Load balancer VIP (`{ocp_lb_vip}`)
+
+| Load Balancer nodes
+| `{ocp_lb_node1}`, `{ocp_lb_node2}`
+| Load balancer node IPs (`{ocp_lb_node1_ip}`, `{ocp_lb_node2_ip}`)
 |===
 
 . To verify forward and reverse DNS resolution for all components, use the `dig` command as shown in the example below.

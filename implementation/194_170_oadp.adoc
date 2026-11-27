@@ -102,7 +102,7 @@ oadp-dpa-1       Available   60s              11m   true
 === Enabling self-signed CA certificates
 If self-signed CA certificates are used, you must enable a self-signed CA certificate for object storage by editing the `DataProtectionApplication` custom resource (CR) manifest to prevent a `certificate signed by unknown authority error`.
 
-. Edit the `spec.backupLocations.velero.objectStorage.caCert` parameter and `spec.backupLocations.velero.config` parameters of the `DataProtectionApplication` CR manifest:
+. Edit the `spec.backupLocations.velero.objectStorage.caCert` parameter and `spec.backupLocations.velero.config` parameters of the `DataProtectionApplication` CR manifest. The snippet below is an excerpt: merge `caCert` and `insecureSkipTLSVerify: "false"` into the existing backup location in `oadp-dpa.yaml`, and keep all other fields (`config`, `credential`, `objectStorage`, `configuration`) as they are:
 +
 [source,yaml]
 ----

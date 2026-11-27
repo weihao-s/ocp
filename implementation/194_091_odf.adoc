@@ -33,3 +33,22 @@ ocs-storagecluster   10m   Ready              ...          4.x.x
 $ oc get sc
 $ oc get pods -n openshift-storage
 ----
+
+ifdef::infra_nodes[]
+. If the storage nodes are infra nodes, add the infra toleration to the ODF components. The `StorageCluster` placement covers the Ceph, MDS, RGW, and NooBaa pods. The `rook-ceph-operator-config` ConfigMap covers the CSI plugin and provisioner pods.
++
+[source,bash]
+----
+$ oc patch storagecluster ocs-storagecluster -n openshift-storage --type=merge -p '{"spec":{"placement":{
+  "all":{"tolerations":[{"effect":"NoSchedule","key":"node-role.kubernetes.io/infra","operator":"Exists"}]},
+  "mds":{"tolerations":[{"effect":"NoSchedule","key":"node-role.kubernetes.io/infra","operator":"Exists"}]},
+  "rgw":{"tolerations":[{"effect":"NoSchedule","key":"node-role.kubernetes.io/infra","operator":"Exists"}]},
+  "noobaa-core":{"tolerations":[{"effect":"NoSchedule","key":"node-role.kubernetes.io/infra","operator":"Exists"}]}}}}'
+
+$ oc patch configmap rook-ceph-operator-config -n openshift-storage --type=merge -p '{"data":{
+  "CSI_PLUGIN_TOLERATIONS":"- key: node-role.kubernetes.io/infra\n  operator: Exists\n  effect: NoSchedule",
+  "CSI_PROVISIONER_TOLERATIONS":"- key: node-role.kubernetes.io/infra\n  operator: Exists\n  effect: NoSchedule"}}'
+
+$ oc get pods -n openshift-storage -o wide
+----
+endif::[]

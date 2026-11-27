@@ -21,7 +21,10 @@ The `LocalVolumeSet` claims unused whole disks and creates the `local-sc` Storag
 $ oc label node <storage-node-name> cluster.ocs.openshift.io/openshift-storage=""
 ----
 
-. Create the `LocalVolumeSet`. The `nodeSelector` limits disk discovery to the labelled storage nodes, and the toleration lets it run on infra nodes.
+. Create the `LocalVolumeSet`. The `nodeSelector` limits disk discovery to the labelled storage nodes.
+ifdef::infra_nodes[]
+The toleration lets it run on infra nodes.
+endif::[]
 +
 [source,yaml]
 ----
@@ -38,10 +41,12 @@ spec:
     - matchExpressions:
       - key: cluster.ocs.openshift.io/openshift-storage
         operator: Exists
+ifdef::infra_nodes[]
   tolerations:
   - key: node-role.kubernetes.io/infra
     operator: Exists
     effect: NoSchedule
+endif::[]
   storageClassName: local-sc
   volumeMode: Block
   deviceInclusionSpec:

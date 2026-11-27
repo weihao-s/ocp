@@ -20,7 +20,12 @@ NOTE: The ACS operator runs in the `rhacs-operator` namespace. The ACS Central i
 $ oc new-project stackrox
 ----
 
+ifdef::hub_nodes[]
 . Create the Central Hub instance with taints & tolerations.
+endif::hub_nodes[]
+ifndef::hub_nodes[]
+. Create the Central Hub instance.
+endif::hub_nodes[]
 +
 [source,yaml]
 ----
@@ -33,25 +38,31 @@ metadata:
   namespace: stackrox
 spec:
   central:
+ifdef::hub_nodes[]
     nodeSelector:
       node-role.kubernetes.io/hub: ""
     tolerations:
     - effect: NoSchedule
       key: node-role.kubernetes.io/hub
       operator: Exists
+endif::hub_nodes[]
     db:
       isEnabled: Default
+ifdef::hub_nodes[]
       nodeSelector:
         node-role.kubernetes.io/hub: ""
+endif::hub_nodes[]
       persistence:
         persistentVolumeClaim:
           claimName: central-db
           size: 200Gi
           storageClassName: <STORAGECLASS>
+ifdef::hub_nodes[]
       tolerations:
       - effect: NoSchedule
         key: node-role.kubernetes.io/hub
         operator: Exists
+endif::hub_nodes[]
     exposure:
       loadBalancer:
         enabled: false
@@ -67,6 +78,7 @@ spec:
   monitoring:
     openshift:
       enabled: true
+ifdef::hub_nodes[]
   scanner:
     analyzer:
       nodeSelector:
@@ -82,6 +94,7 @@ spec:
       - effect: NoSchedule
         key: node-role.kubernetes.io/hub
         operator: Exists
+endif::hub_nodes[]
 ----
 +
 [source,bash]

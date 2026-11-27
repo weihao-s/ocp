@@ -25,7 +25,7 @@ openshift-redhat-operators
 $ oc patch clustercatalog <catalog-name> -p '{"spec":{"availabilityMode": "Unavailable"}}' --type=merge
 
 # Or patch every default catalog in one loop
-$ for c in $(oc get clustercatalog -o name); do oc patch $c -p '{"spec":{"availabilityMode": "Unavailable"}}' --type=merge; done
+$ for c in $(oc get clustercatalog -o name | grep '/openshift-'); do oc patch $c -p '{"spec":{"availabilityMode": "Unavailable"}}' --type=merge; done
 ----
 
 . The `cluster-resources` directory is generated on the mirror registry server. Copy it to the bastion server.

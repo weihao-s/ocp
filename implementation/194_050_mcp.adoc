@@ -1,3 +1,4 @@
+ifdef::infra_nodes[]
 == MachineConfigPool
 Machine Config Pools (MCP) group nodes based on the resource types they handle. An MCP manages a set of nodes and their corresponding configurations based on the node-role labels assigned to them.
 
@@ -44,3 +45,4 @@ infra   rendered-infra-xxx   True      False      False      3              3   
 ----
 +
 The rollout is complete when `UPDATED` is `True` and `UPDATING` is `False`.
+endif::[]

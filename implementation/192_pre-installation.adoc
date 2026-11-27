@@ -6,17 +6,30 @@ An OpenShift disconnected installation is required to deploy clusters in secure,
 include::192_010_rpm-source.adoc[leveloffset=+1]
 
 === Prerequisites for OpenShift Installation
+ifeval::["{install_method}" == "abi"]
 The following prerequisites must be met before starting an OpenShift installation using the Agent-Based Installation (ABI) method.
+endif::[]
+ifeval::["{install_method}" == "upi"]
+The following prerequisites must be met before starting an OpenShift installation using the User-Provisioned Infrastructure (UPI) method.
+endif::[]
 
 * *DNS*: Required for forward and reverse name resolution of all cluster endpoints and nodes.
 * *NTP*: Essential for time synchronization; significant clock skew will cause installation and certificate validation failures.
 * *Load Balancer*: Required to distribute traffic for the OpenShift API and application ingress. *Required only if you're using an external L4 SSL load balancer.*
 
+ifeval::["{install_method}" == "abi"]
 The following prerequisites must be completed prior to installation, as this information is required for the `agent-config` installation process at a later stage:
 
 * Configuring the network infrastructure
 * Collecting the NIC MAC addresses of the bare-metal machines or VMs
 * Determining the hostnames and IP addresses
+endif::[]
+ifeval::["{install_method}" == "upi"]
+The following prerequisites must be completed prior to installation, as this information is required to configure each node's network and hostname when installing RHCOS at a later stage:
+
+* Configuring the network infrastructure
+* Determining the hostnames and IP addresses, including the temporary bootstrap node
+endif::[]
 
 [IMPORTANT]
 ====
