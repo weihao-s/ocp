@@ -302,7 +302,8 @@ $ sudo update-ca-trust extract
 +
 [source,bash,subs="attributes+"]
 ----
-$ API_HOST=api-custom.my-hcp-cluster.{ocp_domain}
+$ API_HOST=api.my-hcp-cluster.{ocp_domain}           # Option A
+$ API_HOST=api-custom.my-hcp-cluster.{ocp_domain}    # Option B (second hostname)
 $ for h in $API_HOST:6443 $OAUTH_HOST:443 console-openshift-console.apps.my-hcp-cluster.{ocp_domain}:443; do
     echo "== $h"
     echo | openssl s_client -connect $h -servername ${h%:*} -showcerts 2>/dev/null | grep -E '^ *[0-9] s:|Verify return code'

@@ -12,7 +12,12 @@
 |{ocp_domain}
 
 |Cluster Type
+ifndef::infra_nodes[]
 |Compact
+endif::[]
+ifdef::infra_nodes[]
+|Standard (dedicated control plane and infra nodes)
+endif::[]
 
 |Platform
 |None
@@ -72,7 +77,12 @@ endif::[]
 |100GB
 |RHEL9
 
+ifdef::registry_ha[]
 |{ocp_mirror_registry_node1}
+endif::[]
+ifndef::registry_ha[]
+|{ocp_mirror_registry_server}
+endif::[]
 |VM
 |{ocp_mirror_registry_node1_ip}
 |Mirror Registry
@@ -130,7 +140,12 @@ endif::[]
 |node1.{ocp_name}.{ocp_domain}
 |#TODO#
 |{ocp_node1_ip}
+ifndef::infra_nodes[]
 |Master + Worker
+endif::[]
+ifdef::infra_nodes[]
+|Master
+endif::[]
 |2 x 28
 |1024GB
 |2 x 480GB SSD (RAID1) +
@@ -145,7 +160,12 @@ endif::[]
 |node2.{ocp_name}.{ocp_domain}
 |#TODO#
 |{ocp_node2_ip}
+ifndef::infra_nodes[]
 |Master + Worker
+endif::[]
+ifdef::infra_nodes[]
+|Master
+endif::[]
 |2 x 28
 |1024GB
 |2 x 480GB SSD (RAID1) +
@@ -160,7 +180,12 @@ endif::[]
 |node3.{ocp_name}.{ocp_domain}
 |#TODO#
 |{ocp_node3_ip}
+ifndef::infra_nodes[]
 |Master + Worker
+endif::[]
+ifdef::infra_nodes[]
+|Master
+endif::[]
 |2 x 28
 |1024GB
 |2 x 480GB SSD (RAID1) +
@@ -172,6 +197,46 @@ endif::[]
 1 x 480GB RI SATA (SSD)
 |RHCOS
 
+ifdef::infra_nodes[]
+|infra1.{ocp_name}.{ocp_domain}
+|#TODO#
+|{ocp_infra1_ip}
+|Infra
+|#TODO#
+|#TODO#
+|#TODO#
+|RHCOS
+
+|infra2.{ocp_name}.{ocp_domain}
+|#TODO#
+|{ocp_infra2_ip}
+|Infra
+|#TODO#
+|#TODO#
+|#TODO#
+|RHCOS
+
+|infra3.{ocp_name}.{ocp_domain}
+|#TODO#
+|{ocp_infra3_ip}
+|Infra
+|#TODO#
+|#TODO#
+|#TODO#
+|RHCOS
+
+endif::[]
+ifdef::hub_nodes[]
+|hub<n>.{ocp_name}.{ocp_domain}
+|#TODO#
+|#TODO#
+|Hub (ACM / ACS)
+|#TODO#
+|#TODO#
+|#TODO#
+|RHCOS
+
+endif::[]
 ifeval::["{install_method}" == "upi"]
 |bootstrap.{ocp_name}.{ocp_domain}
 |VM

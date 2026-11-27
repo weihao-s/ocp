@@ -27,7 +27,7 @@ ifdef::infra_nodes[]
 $ for node in $(oc get nodes -l node-role.kubernetes.io/infra -o name); do
 endif::[]
 ifndef::infra_nodes[]
-$ for node in $(oc get nodes -l node-role.kubernetes.io/worker -o name); do
+$ for node in $(oc get nodes -l node-role.kubernetes.io/master -o name); do
 endif::[]
   echo "===== ${node#node/} ====="
   oc debug "$node" -T -- chroot /host ls -l /dev/disk/by-id
@@ -39,7 +39,7 @@ ifdef::infra_nodes[]
 The toleration lets `vg-manager` run on the infra taint. The `nodeSelector` keeps the volume group on both infra nodes.
 endif::[]
 ifndef::infra_nodes[]
-Without a `nodeSelector`, the volume group is created on all three nodes.
+Without a `nodeSelector`, the volume group is created on every untainted node (node1-3 on a compact cluster).
 endif::[]
 +
 [source,yaml]

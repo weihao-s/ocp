@@ -47,7 +47,7 @@ endif::[]
 | PTR
 | Master Node IPs (one per node: `{ocp_node1_ip}`, `{ocp_node2_ip}`, `{ocp_node3_ip}`)
 
-ifdef::infra_nodes[]
+ifdef::infra_nodes,hub_nodes[]
 | Worker
 | A/AAAA or CNAME
 | PTR

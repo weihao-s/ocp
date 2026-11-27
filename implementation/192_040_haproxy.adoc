@@ -102,21 +102,39 @@ listen ingress-router-443
   bind *:443
   mode tcp
   balance source
+ifndef::infra_nodes[]
   server node1 {ocp_node1_ip}:443 check inter 1s
   server node2 {ocp_node2_ip}:443 check inter 1s
   server node3 {ocp_node3_ip}:443 check inter 1s
+endif::[]
+ifdef::infra_nodes[]
+  server infra1 {ocp_infra1_ip}:443 check inter 1s
+  server infra2 {ocp_infra2_ip}:443 check inter 1s
+  server infra3 {ocp_infra3_ip}:443 check inter 1s
+endif::[]
 
 listen ingress-router-80
   bind *:80
   mode tcp
   balance source
+ifndef::infra_nodes[]
   server node1 {ocp_node1_ip}:80 check inter 1s
   server node2 {ocp_node2_ip}:80 check inter 1s
   server node3 {ocp_node3_ip}:80 check inter 1s
+endif::[]
+ifdef::infra_nodes[]
+  server infra1 {ocp_infra1_ip}:80 check inter 1s
+  server infra2 {ocp_infra2_ip}:80 check inter 1s
+  server infra3 {ocp_infra3_ip}:80 check inter 1s
+endif::[]
 ----
-+
 ifeval::["{install_method}" == "upi"]
++
 NOTE: The `bootstrap` entries apply to User-Provisioned Infrastructure (UPI) only. Remove them after the bootstrap process completes.
+endif::[]
+ifdef::infra_nodes[]
++
+NOTE: The ingress backends point at the infra nodes, where the routers run after they are moved in the Taints & Tolerations section.
 endif::[]
 
 . Check for any syntax errors in the configuration file.

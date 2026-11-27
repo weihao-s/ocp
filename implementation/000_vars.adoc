@@ -27,6 +27,10 @@
 :ocp_node1_ip: 10.0.20.11
 :ocp_node2_ip: 10.0.20.12
 :ocp_node3_ip: 10.0.20.13
+// Only with :infra_nodes: — dedicated infra nodes that run the routers
+:ocp_infra1_ip: <INFRA1-IP>
+:ocp_infra2_ip: <INFRA2-IP>
+:ocp_infra3_ip: <INFRA3-IP>
 // UPI only: temporary bootstrap node
 :ocp_bootstrap_ip: <BOOTSTRAP-IP>
 

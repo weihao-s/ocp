@@ -132,14 +132,14 @@ spec:
 ifeval::["{storage}" == "odf"]
     tls:
       caName: openshift-service-ca.crt
-      key: service-ca.crt
+      caKey: service-ca.crt
   storageClassName: ocs-storagecluster-ceph-rbd
 endif::[]
 ifeval::["{storage}" == "lvms"]
     # remove tls if the S3 endpoint uses a publicly trusted certificate
     tls:
       caName: loki-s3-ca
-      key: ca-bundle.crt
+      caKey: ca-bundle.crt
   storageClassName: lvms-csi
 endif::[]
   tenants:

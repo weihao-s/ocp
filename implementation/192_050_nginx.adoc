@@ -98,15 +98,29 @@ endif::[]
     }
 
     upstream ocp_https {
+ifndef::infra_nodes[]
         server {ocp_node1_ip}:443;
         server {ocp_node2_ip}:443;
         server {ocp_node3_ip}:443;
+endif::[]
+ifdef::infra_nodes[]
+        server {ocp_infra1_ip}:443;
+        server {ocp_infra2_ip}:443;
+        server {ocp_infra3_ip}:443;
+endif::[]
     }
 
     upstream ocp_http {
+ifndef::infra_nodes[]
         server {ocp_node1_ip}:80;
         server {ocp_node2_ip}:80;
         server {ocp_node3_ip}:80;
+endif::[]
+ifdef::infra_nodes[]
+        server {ocp_infra1_ip}:80;
+        server {ocp_infra2_ip}:80;
+        server {ocp_infra3_ip}:80;
+endif::[]
     }
 
     server {

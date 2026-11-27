@@ -3,7 +3,7 @@
 # Helper: prompt with a default value. Usage: prompt_default <var_name> "<question>" "<default>"
 prompt_default() {
     local __var="$1" __question="$2" __default="$3" __answer
-    read -p "${__question} [${__default}]: " __answer
+    read -r -p "${__question} [${__default}]: " __answer
     printf -v "$__var" '%s' "${__answer:-$__default}"
 }
 
@@ -13,7 +13,7 @@ prompt_choice() {
     shift 3
     local __answer __allowed
     while true; do
-        read -p "${__question} ($(IFS='|'; echo "$*")) [${__default}]: " __answer
+        read -r -p "${__question} ($(IFS='|'; echo "$*")) [${__default}]: " __answer
         __answer="${__answer:-$__default}"
         __answer="$(echo "$__answer" | tr '[:upper:]' '[:lower:]')"
         for __allowed in "$@"; do
@@ -29,12 +29,14 @@ prompt_choice() {
 # Common inputs shared by both menu options (values mirror implementation/000_vars.adoc)
 read_common_inputs() {
     while true; do
-        read -p "Enter OpenShift version (e.g., 4.21.15): " VERSION
+        read -r -p "Enter OpenShift version [4.21.15]: " VERSION || { echo; echo "No input, exiting."; exit 1; }
+        VERSION="${VERSION:-4.21.15}"
         [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && break
         echo "Invalid version '${VERSION}'. Use the X.Y.Z format, e.g. 4.21.15."
     done
     while true; do
-        read -p "Enter Cluster Name: " ocp_name
+        read -r -p "Enter Cluster Name [test]: " ocp_name || { echo; echo "No input, exiting."; exit 1; }
+        ocp_name="${ocp_name:-test}"
         [[ -n "$ocp_name" ]] && break
         echo "Cluster name cannot be empty."
     done
@@ -60,6 +62,15 @@ read_cluster_inputs() {
     prompt_default node1_ip "Node1 IP" "10.0.20.11"
     prompt_default node2_ip "Node2 IP" "10.0.20.12"
     prompt_default node3_ip "Node3 IP" "10.0.20.13"
+    prompt_choice infra_nodes "Dedicated infra nodes (routers run there)?" "n" y n
+    if [[ "$infra_nodes" == "y" ]]; then
+        prompt_default infra1_ip "Infra1 IP" "<INFRA1-IP>"
+        prompt_default infra2_ip "Infra2 IP" "<INFRA2-IP>"
+        prompt_default infra3_ip "Infra3 IP" "<INFRA3-IP>"
+        ingress1_ip="$infra1_ip"; ingress2_ip="$infra2_ip"; ingress3_ip="$infra3_ip"; ingress_name="infra"
+    else
+        ingress1_ip="$node1_ip"; ingress2_ip="$node2_ip"; ingress3_ip="$node3_ip"; ingress_name="node"
+    fi
     if [[ "$install_method" == "upi" ]]; then
         prompt_default bootstrap_ip "Bootstrap node IP (UPI only)" "<BOOTSTRAP-IP>"
     fi
@@ -75,7 +86,6 @@ read_cluster_inputs() {
     fi
 
     echo "=== Post-installation options ==="
-    prompt_choice infra_nodes "Dedicated infra nodes?" "n" y n
     prompt_choice enable_etcd_backup "Generate etcd backup configs?" "n" y n
     prompt_choice enable_logging "Generate logging configs?" "y" y n
     prompt_choice enable_compliance "Generate compliance configs?" "y" y n
@@ -589,13 +599,13 @@ EOF
     if [[ "$storage" == "odf" ]]; then
         loki_tls_block="    tls:
       caName: openshift-service-ca.crt
-      key: service-ca.crt
+      caKey: service-ca.crt
 "
     else
         loki_tls_block="    # remove tls if the S3 endpoint uses a publicly trusted certificate
     tls:
       caName: loki-s3-ca
-      key: ca-bundle.crt
+      caKey: ca-bundle.crt
 "
     fi
 
@@ -1152,7 +1162,7 @@ EOF
 download_ocp_packages() {
     read_common_inputs
     read_cluster_inputs
-    read -p "Do you want to download and install (extract) the package files? (y/n): " install_pkgs
+    read -r -p "Do you want to download and install (extract) the package files? (y/n): " install_pkgs
 
     # Set the deployment folder name
     deploy_dir="ocp-${ocp_name}-installation"
@@ -1263,17 +1273,17 @@ listen ingress-router-443
   bind *:443
   mode tcp
   balance source
-  server node1 ${node1_ip}:443 check inter 1s
-  server node2 ${node2_ip}:443 check inter 1s
-  server node3 ${node3_ip}:443 check inter 1s
+  server ${ingress_name}1 ${ingress1_ip}:443 check inter 1s
+  server ${ingress_name}2 ${ingress2_ip}:443 check inter 1s
+  server ${ingress_name}3 ${ingress3_ip}:443 check inter 1s
 
 listen ingress-router-80
   bind *:80
   mode tcp
   balance source
-  server node1 ${node1_ip}:80 check inter 1s
-  server node2 ${node2_ip}:80 check inter 1s
-  server node3 ${node3_ip}:80 check inter 1s
+  server ${ingress_name}1 ${ingress1_ip}:80 check inter 1s
+  server ${ingress_name}2 ${ingress2_ip}:80 check inter 1s
+  server ${ingress_name}3 ${ingress3_ip}:80 check inter 1s
 EOF
     else
     if [[ "$install_method" == "upi" ]]; then
@@ -1314,15 +1324,15 @@ ${nginx_bootstrap_mcs}        server ${node1_ip}:22623;
     }
 
     upstream ocp_https {
-        server ${node1_ip}:443;
-        server ${node2_ip}:443;
-        server ${node3_ip}:443;
+        server ${ingress1_ip}:443;
+        server ${ingress2_ip}:443;
+        server ${ingress3_ip}:443;
     }
 
     upstream ocp_http {
-        server ${node1_ip}:80;
-        server ${node2_ip}:80;
-        server ${node3_ip}:80;
+        server ${ingress1_ip}:80;
+        server ${ingress2_ip}:80;
+        server ${ingress3_ip}:80;
     }
 
     server {
@@ -1727,7 +1737,7 @@ EOF
     fi
 
     # Prompt user for Post-Install config generation
-    read -p "Do you want to generate post-install configs as well? (y/n): " gen_post_install
+    read -r -p "Do you want to generate post-install configs as well? (y/n): " gen_post_install
     if [[ "$gen_post_install" =~ ^[Yy]$ ]]; then
         generate_post_install_configs "$deploy_dir" "$ocp_name"
     fi
@@ -1742,7 +1752,7 @@ EOF
 # Function for Choice 2: Mirror Registry + OC & OC-Mirror (Flat structure)
 download_mirror_packages() {
     read_common_inputs
-    read -p "Do you want to download and install (extract) the package files? (y/n): " install_pkgs
+    read -r -p "Do you want to download and install (extract) the package files? (y/n): " install_pkgs
 
     # Set specific name for Option 2 folder
     deploy_dir="mirror-registry-installation"
@@ -1939,7 +1949,7 @@ echo "1) Download Packages & Generate Configs For Bastion"
 echo "2) Download Packages For Mirror Registry"
 echo "q) Quit"
 echo "=========================================="
-read -p "Select an option: " choice
+read -r -p "Select an option: " choice
 
 case $choice in
     1)

@@ -84,8 +84,10 @@ INFO Consuming Install Config from target directory
 WARNING Making control-plane schedulable by setting MastersSchedulable to true for Scheduler cluster settings
 INFO Manifests created in: manifests and openshift
 ----
+ifndef::infra_nodes[]
 +
 NOTE: For a compact cluster, the control plane nodes also run workloads, so `mastersSchedulable` must stay `true`.
+endif::[]
 
 ifdef::infra_nodes[]
 . To prevent pods from being scheduled onto the Control Plane (Master) nodes, set the `mastersSchedulable` value to `false` in the `manifests/cluster-scheduler-02-config.yml` file.
@@ -207,7 +209,7 @@ $ sudo systemctl reload httpd
 $ systemctl status httpd
 ● httpd.service - The Apache HTTP Server
    Loaded: loaded (/usr/lib/systemd/system/httpd.service; disabled; vendor preset: disabled)
-   Active: active (running) since Wed 202X-01-01 00:00:00 +08; 2min 42s ago
+   Active: active (running) since Wed 202X-01-01 00:00:00 UTC; 2min 42s ago
      Docs: man:httpd.service(8)
  Main PID: 18043 (httpd)
    Status: "Running, listening on: port 8080"
@@ -335,7 +337,7 @@ $ coreos-installer install --insecure-ignition --copy-network \
 $ coreos-installer install --insecure-ignition --copy-network \
   --ignition-url=http://{ocp_bastion_host}:8080/ocp/ignition/master.ign /dev/sdX
 ----
-ifdef::infra_nodes[]
+ifdef::infra_nodes,hub_nodes[]
 +
 *Worker Node*
 +
@@ -409,7 +411,7 @@ INFO It is now safe to remove the bootstrap resources
 ----
 
 ==== Begin the Installation Process
-ifdef::infra_nodes[]
+ifdef::infra_nodes,hub_nodes[]
 . Once the bootstrapping process is complete, power on the *worker* nodes.
 endif::[]
 
@@ -424,9 +426,19 @@ system:admin
 
 $ oc get nodes
 NAME                            STATUS   ROLES                         AGE   VERSION
+ifndef::infra_nodes[]
 node1.{ocp_name}.{ocp_domain}   Ready    control-plane,master,worker   1m    v1.xx.x+xxxxxxx
 node2.{ocp_name}.{ocp_domain}   Ready    control-plane,master,worker   1m    v1.xx.x+xxxxxxx
 node3.{ocp_name}.{ocp_domain}   Ready    control-plane,master,worker   1m    v1.xx.x+xxxxxxx
+endif::[]
+ifdef::infra_nodes[]
+node1.{ocp_name}.{ocp_domain}   Ready    control-plane,master          1m    v1.xx.x+xxxxxxx
+node2.{ocp_name}.{ocp_domain}   Ready    control-plane,master          1m    v1.xx.x+xxxxxxx
+node3.{ocp_name}.{ocp_domain}   Ready    control-plane,master          1m    v1.xx.x+xxxxxxx
+endif::[]
+ifdef::infra_nodes,hub_nodes[]
+<worker-node>.{ocp_name}.{ocp_domain}  Ready    worker                        1m    v1.xx.x+xxxxxxx
+endif::[]
 ----
 
 . Approve all incoming pending `CertificateSigningRequests`. The worker nodes cannot join the cluster, and the ingress routers cannot start on them, until their CSRs are approved.
@@ -473,9 +485,19 @@ INFO Login to the console with user: "kubeadmin", password: "<random_password>"
 ----
 $ oc get nodes
 NAME                            STATUS   ROLES                         AGE   VERSION
+ifndef::infra_nodes[]
 node1.{ocp_name}.{ocp_domain}   Ready    control-plane,master,worker   1h    v1.xx.x+xxxxxxx
 node2.{ocp_name}.{ocp_domain}   Ready    control-plane,master,worker   1h    v1.xx.x+xxxxxxx
 node3.{ocp_name}.{ocp_domain}   Ready    control-plane,master,worker   1h    v1.xx.x+xxxxxxx
+endif::[]
+ifdef::infra_nodes[]
+node1.{ocp_name}.{ocp_domain}   Ready    control-plane,master          1h    v1.xx.x+xxxxxxx
+node2.{ocp_name}.{ocp_domain}   Ready    control-plane,master          1h    v1.xx.x+xxxxxxx
+node3.{ocp_name}.{ocp_domain}   Ready    control-plane,master          1h    v1.xx.x+xxxxxxx
+endif::[]
+ifdef::infra_nodes,hub_nodes[]
+<worker-node>.{ocp_name}.{ocp_domain}  Ready    worker                        1h    v1.xx.x+xxxxxxx
+endif::[]
 ----
 
 . Verify that all `ClusterOperators` report an `Available` status of `True`, while both `Progressing` and `Degraded` statuses are `False`.
