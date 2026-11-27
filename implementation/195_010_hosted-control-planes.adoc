@@ -82,8 +82,6 @@ spec:
 [admin@bastion]$ oc apply -f hcp-metallb.yaml
 ipaddresspool.metallb.io/hcp-api created
 ----
-+
-NOTE: Replace `<HCP_API_IP>` with an unused IP address in the machine network. It must not overlap with the application pool in the MetalLB Operator section. `autoAssign: false` keeps other `LoadBalancer` services from taking this IP. MetalLB then assigns it only to a service that requests the pool, so the hosted cluster API service (`kube-apiserver` in `clusters-my-hcp-cluster`) must be annotated with `metallb.io/address-pool: hcp-api` after the `HostedCluster` is created. That step is in "Creating a Hosted Cluster (Agent Platform)".
 
 . Create the Layer 2 advertisement for the hosted cluster address pool.
 +
