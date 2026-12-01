@@ -277,41 +277,6 @@ The following non-compliant items within the customer environment were remediate
 
 This section identifies the items addressed. However, please refer to the Compliance report for detailed explanations and in-depth remediation steps.
 
-==== ocp4-cis-ingress-controller-tls-cipher-suites
-. Edit the IngressController to include the list of recommended cipher suites.
-+
-[source,yaml]
-----
-$ vi ingress-tls-patch.yaml
-
-apiVersion: operator.openshift.io/v1
-kind: IngressController
-metadata:
-  name: default
-  namespace: openshift-ingress-operator
-spec:
-  tlsSecurityProfile:
-    type: Custom
-    custom:
-      minTLSVersion: VersionTLS12
-      ciphers:
-      - ECDHE-ECDSA-AES128-GCM-SHA256
-      - ECDHE-RSA-AES128-GCM-SHA256
-      - ECDHE-ECDSA-CHACHA20-POLY1305
-      - ECDHE-RSA-AES256-GCM-SHA384
-      - ECDHE-RSA-CHACHA20-POLY1305
-      - ECDHE-ECDSA-AES256-GCM-SHA384
-      - TLS_AES_128_GCM_SHA256
-      - TLS_AES_256_GCM_SHA384
-      - TLS_CHACHA20_POLY1305_SHA256
-----
-+
-[source,bash]
-----
-$ oc patch ingresscontroller default -n openshift-ingress-operator --type=merge --patch-file ingress-tls-patch.yaml
-ingresscontroller.operator.openshift.io/default patched
-----
-
 ==== ocp4-cis-audit-profile-set
 . Edit the `APIServer` to use `WriteRequestBodies` profile.
 +

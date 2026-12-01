@@ -895,29 +895,6 @@ spec:
       securityContext: {}
 EOF
 
-    cat <<EOF > "${base_config_path}"/compliance/ingress-tls-patch.yaml
-apiVersion: operator.openshift.io/v1
-kind: IngressController
-metadata:
-  name: default
-  namespace: openshift-ingress-operator
-spec:
-  tlsSecurityProfile:
-    type: Custom
-    custom:
-      minTLSVersion: VersionTLS12
-      ciphers:
-      - ECDHE-ECDSA-AES128-GCM-SHA256
-      - ECDHE-RSA-AES128-GCM-SHA256
-      - ECDHE-ECDSA-CHACHA20-POLY1305
-      - ECDHE-RSA-AES256-GCM-SHA384
-      - ECDHE-RSA-CHACHA20-POLY1305
-      - ECDHE-ECDSA-AES256-GCM-SHA384
-      - TLS_AES_128_GCM_SHA256
-      - TLS_AES_256_GCM_SHA384
-      - TLS_CHACHA20_POLY1305_SHA256
-EOF
-
     cat <<EOF > "${base_config_path}"/compliance/multi-tenancy-template.yaml
 apiVersion: template.openshift.io/v1
 kind: Template
