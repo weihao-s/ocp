@@ -266,10 +266,10 @@ tar: Removing leading `/' from member names
 $ sudo dnf install bzip2
 $ sudo dnf install openscap-scanner
 
-# Unzip files in all three result directories (raw results are in numbered subdirectories)
-$ find cis-scan-results master-scan-results worker-scan-results -name "*.bzip2" -exec bunzip2 {} \;
-$ find cis-scan-results master-scan-results worker-scan-results -name "*.out" -exec mv {} {}.xml \;
-$ for file in $(find cis-scan-results master-scan-results worker-scan-results -name "*.xml"); do oscap xccdf generate report "$file" > "$file.html"; done
+# Run in each result directory (raw results are in numbered subdirectories)
+$ bunzip2 *.bzip2
+$ for file in *.out; do mv $file $file.xml; done
+$ for file in *.xml; do oscap xccdf generate report $file >> $file.html; done
 ----
 
 === Work Done to Resolve Non-Compliant Items
